@@ -4,7 +4,7 @@ import { keyName, keyShort, chordName } from './analysis.js';
 import { encodeWav, peaks } from './wav.js';
 import { db } from './db.js';
 import { Sync } from './sync.js';
-import { APP_VERSION } from './config.js';
+import { APP_VERSION, TEST } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -48,7 +48,8 @@ function setListening(){
   const dot = $('dot'), txt = $('statusText');
   if (listener.running) { dot.className = 'dot live'; txt.textContent = 'Listening · keeping the last 2 minutes'; }
   else if (state.paused) { dot.className = 'dot'; txt.textContent = 'Paused · not listening'; }
-  else { dot.className = 'dot'; txt.textContent = 'Not listening yet'; }
+  else if (state.starting) { dot.className = 'dot'; txt.textContent = 'Starting the microphone…'; }
+  else { dot.className = 'dot'; txt.textContent = 'Not listening'; }
   $('pauseBtn').textContent = state.paused ? 'Resume listening' : 'Pause listening';
   $('keep').disabled = listener.filled < OUT_RATE; // at least 1 second heard
 }
@@ -60,15 +61,16 @@ function micErrorText(e){
   return "The microphone couldn't start: " + (e && e.message || e);
 }
 async function startListening(fromTap){
-  state.wantListen = true; state.paused = false;
+  state.wantListen = true; state.paused = false; state.starting = true; setListening();
   try {
     const r = fromTap ? await listener.resumeFromTap() : await listener.start();
-    if (r === 'needs-tap') { showStart(); setListening(); return; }
+    if (r === 'needs-tap') { state.starting = false; showStart(); setListening(); return; }
     hideStart(); banner('mic', null, null);
     if (fromTap || !words.want) startWords();
   } catch (e) {
     banner('mic', 'err', micErrorText(e)); showStart(true);
   }
+  state.starting = false;
   setListening();
 }
 function stopListening(why){
@@ -351,7 +353,7 @@ function openSettings(){
     <h2>Sync your Garden</h2>
     <p class="msg">One private passphrase links your iPhone and iPad. Type the same one on each device, once. The first device to use it creates your Garden; after that only that passphrase opens it.</p>
     <label for="pass">Passphrase</label>
-    <input id="pass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="At least 6 characters" value="${sync.key ? '••••••••' : ''}">
+    <input id="pass" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="At least 6 characters" value="${sync.key ? '••••••••' : (TEST ? 'test-garden-123' : '')}">
     <p class="msg ${s.kind === 'err' ? 'err' : s.kind === 'ok' ? 'ok' : ''}" id="syncMsg">${esc(s.detail || s.text)}</p>
     <div class="row">
       <button class="cta" id="passSave">${sync.key ? 'Change passphrase' : 'Turn on sync'}</button>
