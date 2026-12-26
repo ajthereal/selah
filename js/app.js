@@ -376,6 +376,7 @@ function openSettings(){
       const r = await sync.connect(v);
       msg.className = 'msg ok';
       msg.textContent = r.created ? 'Your Garden is created and locked with this passphrase. Type the same one on your other device.' : 'Connected to your Garden.';
+      $('passSave').textContent = 'Change passphrase';
       await markAllDirtyIfFirst(r.created);
       sync.run();
     } catch (e) { msg.className = 'msg err'; msg.textContent = e.code === 'net' ? "Couldn't reach the sync server. Check your connection and try again." : e.message; }

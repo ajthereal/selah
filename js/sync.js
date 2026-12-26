@@ -41,8 +41,9 @@ export class Sync {
     if (this.busy) { this.again = true; return; }
     this.busy = true; this.set('busy', 'Syncing…');
     try {
-      await this.push();
+      const pushed = await this.push();
       await this.pull();
+      if (pushed) this.onChange();
       this.lastOk = Date.now();
       this.set('ok', 'Synced', 'Synced. iPhone and iPad share this Garden.');
     } catch (e) {
@@ -57,6 +58,7 @@ export class Sync {
 
   async push(){
     const seeds = (await db.allSeeds()).filter(s => s.dirty || s.audioDirty);
+    if (!seeds.length) return 0;
     for (const s of seeds) {
       if (s.deleted) {
         await this.call('delete', { id: s.id, updatedAt: s.updatedAt });
@@ -79,6 +81,7 @@ export class Sync {
       const now = await db.getSeed(s.id);
       if (now && now.updatedAt === s.updatedAt) { now.dirty = false; now.audioDirty = false; now.audioRemote = true; await db.putSeed(now); }
     }
+    return seeds.length;
   }
 
   async pull(){

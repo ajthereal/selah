@@ -123,7 +123,7 @@ export class Analyzer {
     }
   }
   detectKey(){
-    if(this.voiced < this.fr*4) return;
+    if(this.voiced < this.fr*8) return;
     const scores=[];
     for(let r=0;r<12;r++){
       const rotMaj=[], rotMin=[]; for(let i=0;i<12;i++){ rotMaj.push(KMAJ[(i-r+12)%12]); rotMin.push(KMIN[(i-r+12)%12]); }
