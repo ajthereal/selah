@@ -1,18 +1,19 @@
 // Sung/spoken words via Safari's built-in speech recognition (free, no setup).
-const CUE = /\b(keep that|keep it|simpan(?: itu| dong)?)\b[.!]?/i;
+// Cue only when the phrase ends what was said, so lyrics like "kusimpan" don't trigger it.
+const CUE = /(^|\s)(keep that|simpan(?: itu| dong)?)[.!]?$/i;
 
 export class Words {
   constructor({ onUpdate, onError, onCue }){
     this.onUpdate = onUpdate; this.onError = onError; this.onCue = onCue;
     this.SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     this.finals = []; this.interim = ''; this.want = false; this.rec = null; this.lang = 'id-ID';
-    this.fails = 0;
+    this.fails = 0; this.quiet = 0; this.startedAt = 0;
   }
   get supported(){ return !!this.SR; }
   start(lang){
     if (lang) this.lang = lang;
     if (!this.SR) { this.onError('Words are off: this browser has no speech recognition. Chords, key and tempo still work.'); return; }
-    this.want = true; this.fails = 0; this._open();
+    this.want = true; this.fails = 0; this.quiet = 0; this.startedAt = performance.now(); this._open();
   }
   _open(){
     if (this.rec) { try { this.rec.onend = null; this.rec.abort(); } catch {} }
@@ -30,12 +31,13 @@ export class Words {
           if (this.finals.length > 300) this.finals.shift();
         } else interim += (interim ? ' ' : '') + text;
       }
-      this.interim = interim; this.fails = 0;
+      this.interim = interim; this.fails = 0; this.quiet = 0;
       this.onUpdate();
     };
     r.onerror = (e) => {
       const err = e.error;
       if (err === 'no-speech' || err === 'aborted') return;
+      this.fails++;
       const msg = {
         'not-allowed': 'Words are off: speech recognition permission was blocked. Allow it in Settings, then reopen Selah.',
         'service-not-allowed': 'Words are off: Dictation is turned off on this device (Settings > General > Keyboard > Enable Dictation).',
@@ -48,9 +50,10 @@ export class Words {
     };
     r.onend = () => {
       if (!this.want) return;
-      this.fails++;
-      if (this.fails > 6) { this.want = false; this.onError('Words stopped: speech recognition kept closing. Tap ID or EN to try again.'); return; }
-      setTimeout(() => { if (this.want) { try { this._open(); } catch (e) { this.onError('Words stopped: ' + e.message); } } }, 400);
+      if (this.fails > 5) { this.want = false; this.onError('Words stopped: speech recognition kept failing. Tap ID or EN to try again.'); return; }
+      // Ends after silence are normal (playing without singing): reopen, a bit slower each time.
+      this.quiet = Math.min(this.quiet + 1, 10);
+      setTimeout(() => { if (this.want) { try { this._open(); } catch (e) { this.onError('Words stopped: ' + e.message); } } }, 300 + this.quiet * 300);
     };
     this.rec = r;
     try { r.start(); } catch (e) { this.onError('Words could not start: ' + e.message); }

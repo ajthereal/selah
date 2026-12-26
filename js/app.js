@@ -27,7 +27,17 @@ const sync = new Sync({
   onStatus: (s) => renderSyncPill(s),
   onChange: () => loadSeeds().then(() => { renderGarden(); }),
 });
-listener.onError = () => { setListening(); banner('mic', 'err', 'The microphone stopped (another app may have taken it). Tap Start listening to continue.'); showStart(); };
+listener.onError = async () => {
+  // iOS can stop the mic when speech recognition starts. If that just happened, keep chords and drop words.
+  if (words.want && performance.now() - words.startedAt < 6000) {
+    state.wordsBlocked = true; words.stop();
+    $('wordsNote').textContent = 'This device stopped the microphone when speech recognition started, so Words are off. Key, tempo and chords keep running. Tap ID or EN to try Words again.';
+    $('wordsNote').classList.remove('hidden');
+    await startListening(false, true);
+    return;
+  }
+  setListening(); banner('mic', 'err', 'The microphone stopped (another app may have taken it). Tap Start listening to continue.'); showStart();
+};
 
 /* ---------- banners & toast ---------- */
 function banner(id, kind, text){
@@ -60,13 +70,13 @@ function micErrorText(e){
   if (n === 'NotReadableError') return "The microphone is busy in another app (a call, a recorder). Close it, then tap Start listening.";
   return "The microphone couldn't start: " + (e && e.message || e);
 }
-async function startListening(fromTap){
+async function startListening(fromTap, noWords){
   state.wantListen = true; state.paused = false; state.starting = true; setListening();
   try {
     const r = fromTap ? await listener.resumeFromTap() : await listener.start();
     if (r === 'needs-tap') { state.starting = false; showStart(); setListening(); return; }
     hideStart(); banner('mic', null, null);
-    if (fromTap || !words.want) startWords();
+    if (!noWords && !state.wordsBlocked && (fromTap || !words.want)) startWords();
   } catch (e) {
     banner('mic', 'err', micErrorText(e)); showStart(true);
   }
@@ -429,6 +439,7 @@ function wire(){
   };
   for (const id of ['langID', 'langEN']) $(id).onclick = (e) => {
     state.lang = e.currentTarget.dataset.lang; localStorage.setItem('selah.lang', state.lang); renderLang();
+    state.wordsBlocked = false;
     if (listener.running) startWords(); renderWords();
   };
   window.addEventListener('hashchange', route);
