@@ -2,9 +2,10 @@
 // Selah never writes lines or chords. It counts, measures and asks; the song stays his.
 import { db } from './db.js';
 import { countLine } from './syllables.js';
-import { keyName, chordName } from './analysis.js';
+import { keyName, keyShort, chordName } from './analysis.js';
 import { decodeAudio } from './codec.js';
 import { LoopPlayer } from './player.js';
+import * as share from './share.js';
 
 const KINDS = ['Intro', 'Verse', 'Pre-chorus', 'Chorus', 'Bridge', 'Tag', 'Outro'];
 const QUESTIONS = [
@@ -112,6 +113,7 @@ export function initSongs(h){
           <input class="title-input" id="songTitle" value="${esc(song.title)}" aria-label="Song title" enterkeyhint="done">
           <p class="sub">${esc([song.key ? keyName(song.key) : 'Key not set', song.bpm ? song.bpm + ' BPM' : null].filter(Boolean).join(' · '))} · ${song.sections.length} ${song.sections.length === 1 ? 'section' : 'sections'}</p>
         </div>
+        <button class="cta" id="shareSong">Share</button>
       </div>
       <div class="song-grid">
         <div class="song-main">
@@ -124,6 +126,7 @@ export function initSongs(h){
       </div>`;
     $('toSongs').onclick = () => go('#/songs');
     const t = $('songTitle'); t.onchange = () => { song.title = t.value.trim() || song.title; save(song, true); }; t.onkeydown = (e) => { if (e.key === 'Enter') t.blur(); };
+    $('shareSong').onclick = () => openShare(song);
     $('qNext').onclick = () => { qIndex++; $('q').textContent = QUESTIONS[qIndex % QUESTIONS.length]; };
     $('addSeedSec').onclick = () => pickSeed(song);
     $('addEmptySec').onclick = () => { song.sections.push({ id: uid(), kind: 'Verse', seedId: null, layerId: null, chords: '', lines: [{ id: uid(), a: '', b: '' }], melody: null }); save(song); };
@@ -279,6 +282,76 @@ export function initSongs(h){
     $('pickClose').onclick = close; $('pickBg').onclick = (e) => { if (e.target.id === 'pickBg') close(); };
     $('pickNew').onclick = () => { close(); newSong([seed]); };
     host.querySelectorAll('.seedcard').forEach(b => b.onclick = () => { close(); addSeedTo(b.dataset.id, seed); });
+  }
+
+  /* ----- share: Worship app, ChordPro, lead sheet, MIDI, Suno ----- */
+  async function copyText(text, label){
+    try { await navigator.clipboard.writeText(text); toast(label + ' copied'); }
+    catch {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch {}
+      ta.remove(); toast(ok ? label + ' copied' : "Couldn't copy. Press and hold the text above to copy it.");
+    }
+  }
+  async function saveFile(data, name, type){
+    const file = new File([data], name, { type });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (e) { if (e.name !== 'AbortError') toast("Couldn't share the file: " + (e.message || e)); }
+  }
+  function openLeadSheet(song){
+    let pv = document.getElementById('printView');
+    if (!pv) { pv = document.createElement('div'); pv.id = 'printView'; document.body.appendChild(pv); }
+    pv.innerHTML = `<div class="pv-bar"><button class="cta" id="pvPrint">Print or save as PDF</button><button class="ghost" id="pvClose">Close</button></div>${share.leadSheetHTML(song, esc)}`;
+    document.body.classList.add('printing');
+    const close = () => { pv.remove(); document.body.classList.remove('printing'); };
+    $('pvClose').onclick = close;
+    $('pvPrint').onclick = () => { try { window.print(); } catch (e) { toast("Printing didn't open here: " + e.message + '. Take a screenshot instead.'); } };
+  }
+  function openShare(song){
+    const host = $('sheetHost'), bad = share.unknownChords(song), wt = share.worshipText(song);
+    let which = 'a';
+    const keyTxt = song.key ? keyShort(song.key) : null;
+    host.innerHTML = `<div class="sheet-bg" id="shBg"><div class="sheet share">
+      <h2>Share "${esc(song.title)}"</h2>
+      <p class="msg">Everything here is built from what you wrote and what Selah measured. Each chord counts as one bar; write G,A for two chords in one bar.</p>
+      ${bad.length ? `<p class="msg err">Selah couldn't read ${bad.length === 1 ? 'this chord' : 'these chords'}, so ${bad.length === 1 ? 'it is' : 'they are'} left out: ${esc(bad.join(', '))}.</p>` : ''}
+      <label>Worship app</label>
+      ${wt ? `<p class="msg">Chords and song map only, because Worship keeps no lyrics. In Worship: add the song${keyTxt ? ' in ' + esc(keyTxt) : ''}${song.bpm ? ' at ' + song.bpm + ' BPM' : ''}, open Full sheet, tap the first bar and paste.</p>
+        <pre class="share-pre">${esc(wt)}</pre>
+        <button class="cta" id="shWorship">Copy for Worship</button>` : '<p class="msg">No chords written yet, so there is nothing to send to Worship.</p>'}
+      <label>Files</label>
+      <div class="row wrap">
+        <button class="pill" id="shPro">ChordPro file</button>
+        <button class="pill" id="shMidi" ${wt ? '' : 'disabled'}>MIDI of the chords</button>
+        <button class="pill" id="shLead">Lead sheet</button>
+      </div>
+      <p class="msg">ChordPro has your chords and both languages, for apps like OnSong. MIDI plays each chord on piano with a bass note${song.bpm ? ' at ' + song.bpm + ' BPM' : ''}. The lead sheet prints or saves as a PDF.</p>
+      <label>Suno</label>
+      <input id="shFeel" value="${esc(song.feel || '')}" placeholder="Feel, in your words (for example: piano and pad, gentle, male vocal)" aria-label="Feel, in your words">
+      <pre class="share-pre" id="shStyle">${esc(share.sunoStyle(song))}</pre>
+      <button class="pill" id="shStyleCopy">Copy style</button>
+      <div class="seg" role="group" aria-label="Lyrics language"><button data-w="a" class="on">ID</button><button data-w="b">EN</button><button data-w="both">Both</button></div>
+      <pre class="share-pre" id="shLyrics">${esc(share.sunoLyrics(song, which))}</pre>
+      <button class="pill" id="shLyricsCopy">Copy lyrics</button>
+      <p class="msg">The style comes from the song's key and tempo and the feel you type. The lyrics box holds only your own lines, with section tags.</p>
+      <button class="ghost" id="shClose">Close</button></div></div>`;
+    const close = () => host.innerHTML = '';
+    $('shClose').onclick = close; $('shBg').onclick = (e) => { if (e.target.id === 'shBg') close(); };
+    if (wt) $('shWorship').onclick = () => copyText(wt, 'Worship chart');
+    $('shPro').onclick = () => saveFile(share.chordPro(song), share.fileName(song, 'cho'), 'text/plain');
+    $('shMidi').onclick = () => saveFile(share.midiFile(song), share.fileName(song, 'mid'), 'audio/midi');
+    $('shLead').onclick = () => { close(); openLeadSheet(song); };
+    const feel = $('shFeel');
+    feel.oninput = () => { song.feel = feel.value; $('shStyle').textContent = share.sunoStyle(song); clearTimeout(feel.t); feel.t = setTimeout(() => save(song, true), 700); };
+    $('shStyleCopy').onclick = () => copyText(share.sunoStyle(song), 'Suno style');
+    host.querySelectorAll('.seg [data-w]').forEach(b => b.onclick = () => {
+      which = b.dataset.w; host.querySelectorAll('.seg [data-w]').forEach(x => x.classList.toggle('on', x === b));
+      $('shLyrics').textContent = share.sunoLyrics(song, which);
+    });
+    $('shLyricsCopy').onclick = () => copyText(share.sunoLyrics(song, which), 'Lyrics');
   }
 
   /* ----- worship lens ----- */
