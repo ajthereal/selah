@@ -236,8 +236,9 @@ a.pill{text-decoration:none;color:var(--ink);align-self:flex-start}
 .lead header p{margin:6px 0 0;font:500 15px var(--sans);color:#5b544a}
 .lead section{break-inside:avoid;margin:0 0 18px}
 .lead h2{font:600 13px var(--sans);letter-spacing:.1em;text-transform:uppercase;color:#a0661a;margin:0 0 8px}
-.lead .lbars{display:flex;flex-wrap:wrap;border-left:2px solid #1b1813;margin-bottom:8px}
-.lead .lbars span{min-width:76px;padding:6px 12px;border-right:2px solid #1b1813;font:600 18px var(--serif)}
+.lead .lbars{display:flex;flex-wrap:wrap;margin-bottom:8px;row-gap:6px}
+.lead .lbars span{flex:0 0 25%;box-sizing:border-box;padding:6px 12px;border-left:2px solid #1b1813;font:600 18px var(--serif)}
+.lead .lbars span:nth-child(4n),.lead .lbars span:last-child{border-right:2px solid #1b1813}
 .lead .ly{margin:0 0 6px;font:500 17px/1.4 var(--serif)}
 .lead .ly .en{display:block;font:italic 400 15px/1.35 var(--serif);color:#5b544a}
 .lead footer{margin-top:28px;font:500 12px var(--sans);color:#8a8174}
