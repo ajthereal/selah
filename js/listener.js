@@ -24,6 +24,8 @@ export class Listener {
     if (!TEST && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) throw new Error('nomic');
     if (!this.ctx) this.ctx = getCtx();
     const ctx = this.ctx;
+    // A fresh start keeps only what is heard from now on (old audio would not line up with the clock any more).
+    this.w = 0; this.filled = 0; this.env.fill(0); this.envW = 0; this.envFilled = 0; this.envAcc = 0; this.envCnt = 0;
     this.stream = TEST ? null : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1 } });
     if (!this.analyzer || this.analyzer.sr !== ctx.sampleRate) {
       this.analyzer = new Analyzer(ctx.sampleRate);

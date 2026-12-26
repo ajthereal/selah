@@ -203,7 +203,8 @@ function newIdea(byVoice){
 function clearMark(){ state.markT = null; $('markChip').classList.add('hidden'); }
 function keepSeconds(){
   let secs = Math.min(KEEP_SECONDS, listener.seconds);
-  if (state.markT) secs = Math.min(secs, performance.now() / 1000 - state.markT);
+  const from = Math.max(state.markT || 0, state.keptT || 0);
+  if (from) secs = Math.min(secs, performance.now() / 1000 - from);
   return Math.max(0, secs);
 }
 function chordsShown(){
@@ -239,16 +240,36 @@ function defaultTitle(text, d){
   if (w) return w.charAt(0).toUpperCase() + w.slice(1);
   return 'Spark · ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+// Start and end sample of the part that has sound in it, or null if it's all silence.
+function soundSpan(pcm, rate){
+  const W = Math.round(rate * 0.05), n = Math.floor(pcm.length / W); if (n < 2) return null;
+  const rms = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let e = 0; for (let j = i * W, k = j + W; j < k; j++) e += pcm[j] * pcm[j]; rms[i] = Math.sqrt(e / W); }
+  const floor = Array.from(rms).sort((x, y) => x - y)[Math.floor(n * 0.1)];
+  const thr = Math.max(floor * 3, 180); // about -45 dBFS, and well above the room's own hiss
+  let first = -1, last = -1;
+  for (let i = 0; i < n; i++) if (rms[i] > thr) { if (first < 0) first = i; last = i; }
+  if (first < 0) return null;
+  const pad = Math.round(rate * 0.5);
+  let a = Math.max(0, first * W - pad), b = Math.min(pcm.length, (last + 1) * W + pad);
+  if (b - a < rate) { const mid = (a + b) >> 1; a = Math.max(0, mid - (rate >> 1)); b = Math.min(pcm.length, a + rate); }
+  return [a, b];
+}
 async function keep(how){
   if (listener.filled < OUT_RATE) { toast('Nothing heard yet.'); return null; }
-  if (keepSeconds() < 1) { toast('Nothing heard since "new idea" yet.'); return null; }
+  if (keepSeconds() < 1) { toast(state.markT && state.markT > (state.keptT || 0) ? 'Nothing heard since "new idea" yet.' : 'Nothing new since your last keep.'); return null; }
   state.lastKeep = Date.now();
   const btn = $('keep'); btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash');
   const secs = keepSeconds();
-  const pcm = listener.take(secs);
-  const nowT = performance.now() / 1000, t0 = nowT - secs;
+  const raw = listener.take(secs);
+  const nowT = performance.now() / 1000, rawT0 = nowT - raw.length / OUT_RATE;
+  // Keep only the part with sound in it, plus half a second of air on each side.
+  const span = soundSpan(raw, OUT_RATE);
+  if (!span) { toast('Only silence in the last ' + fmt(secs) + ', so nothing was kept.'); return null; }
+  const pcm = raw.subarray(span[0], span[1]);
+  const t0 = rawT0 + span[0] / OUT_RATE, t1 = rawT0 + span[1] / OUT_RATE;
   const a = listener.analyzer;
-  const chords = a ? a.chordsSince(t0).map(c => ({ root: c.root, q: c.q, t: +Math.max(0, c.t - t0).toFixed(1) })) : [];
+  const chords = a ? a.chordsSince(t0).filter(c => c.t <= t1).map(c => ({ root: c.root, q: c.q, t: +Math.max(0, c.t - t0).toFixed(1) })) : [];
   const text = words.since(t0) + (words.interim ? (words.since(t0) ? ' / ' : '') + words.interim : '');
   const d = new Date();
   const seed = {
@@ -268,6 +289,7 @@ async function keep(how){
     return null;
   }
   words.clearInterim();
+  state.keptT = nowT; // the next Keep starts from here, so the same humming isn't kept twice
   await loadSeeds();
   toast(`Kept ${fmt(seed.duration)}${how === 'voice' ? ' (heard you)' : ''} · in your Garden`);
   if (navigator.vibrate) navigator.vibrate(30);
