@@ -41,7 +41,7 @@ export class Sync {
     if (this.busy) { this.again = true; return; }
     this.busy = true; this.set('busy', 'Syncing…');
     try {
-      const pushed = await this.push();
+      const pushed = (await this.push()) + (await this.pushSongs());
       await this.pull();
       if (pushed) this.onChange();
       this.lastOk = Date.now();
@@ -82,6 +82,18 @@ export class Sync {
     return seeds.length;
   }
 
+  async pushSongs(){
+    const songs = (await db.allSongs()).filter(s => s.dirty);
+    for (const s of songs) {
+      if (s.deleted) { await this.call('delete', { id: s.id, updatedAt: s.updatedAt }); await db.delSong(s.id); continue; }
+      const clean = { ...s }; delete clean.dirty;
+      await this.call('put', { seed: clean });
+      const now = await db.getSong(s.id);
+      if (now && now.updatedAt === s.updatedAt) { now.dirty = false; await db.putSong(now); }
+    }
+    return songs.length;
+  }
+
   async upload(id, label){
     const blob = await db.getAudio(id);
     if (!blob) return;
@@ -103,6 +115,12 @@ export class Sync {
       const batch = changed.slice(i, i + 50);
       const { seeds } = await this.call('get', { ids: batch.map(b => b.id) });
       for (const r of seeds) {
+        if (r.type === 'song' || (r.deleted && String(r.id).startsWith('song-'))) {
+          const ls = await db.getSong(r.id);
+          if (r.deleted) { if (ls && !(ls.dirty && ls.updatedAt > r.updatedAt)) { await db.delSong(r.id); touched = true; } }
+          else if (!ls || (!ls.dirty && (r.updatedAt || 0) > (ls.updatedAt || 0))) { await db.putSong({ ...r, dirty: false }); touched = true; }
+          continue;
+        }
         const local = await db.getSeed(r.id);
         if (r.deleted) {
           if (local && !(local.dirty && local.updatedAt > r.updatedAt)) { await db.delSeed(r.id); await db.delAudio(r.id); for (const l of local.layers || []) await db.delAudio(l.id); touched = true; }

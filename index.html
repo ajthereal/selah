@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=3">
+<link rel="stylesheet" href="css/app.css?v=4">
 </head>
 <body>
 <div id="app">
@@ -25,6 +25,7 @@
       <button id="btnSpark" class="pill hidden">Spark</button>
       <button id="btnStand" class="pill">Music stand</button>
       <button id="btnGarden" class="pill">Garden · <span id="seedCount">0</span></button>
+      <button id="btnSongs" class="pill">Songs</button>
       <button id="btnSync" class="pill" title="Sync">Sync off</button>
     </div>
   </header>
@@ -78,6 +79,9 @@
     <button id="standKeep" class="keep keep-sm" disabled><b>Keep that</b><small id="standKeepSub">0:00</small></button>
   </main>
 
+  <!-- SONG ROOM -->
+  <main id="songsView" class="songs hidden"></main>
+
   <!-- GARDEN -->
   <main id="garden" class="garden hidden">
     <div id="list" class="list"></div>
@@ -96,6 +100,6 @@
 <div id="toast" class="toast"></div>
 <div id="sheetHost"></div>
 
-<script type="module" src="js/app.js?v=3"></script>
+<script type="module" src="js/app.js?v=4"></script>
 </body>
 </html>

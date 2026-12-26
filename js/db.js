@@ -3,8 +3,13 @@ let dbp;
 function open(){
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('selah', 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('seeds', { keyPath: 'id' }); d.createObjectStore('audio', { keyPath: 'id' }); };
+    const r = indexedDB.open('selah', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('seeds')) d.createObjectStore('seeds', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('songs')) d.createObjectStore('songs', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error || new Error('IndexedDB could not open'));
     r.onblocked = () => rej(new Error('Storage is busy in another tab'));
@@ -26,4 +31,8 @@ export const db = {
   putAudio: (id, blob) => tx('audio', 'readwrite', st => st.put({ id, blob })),
   getAudio: (id) => tx('audio', 'readonly', st => st.get(id)).then(r => r ? r.blob : null),
   delAudio: (id) => tx('audio', 'readwrite', st => st.delete(id)),
+  putSong: (s) => tx('songs', 'readwrite', st => st.put(s)),
+  getSong: (id) => tx('songs', 'readonly', st => st.get(id)),
+  allSongs: () => tx('songs', 'readonly', st => st.getAll()),
+  delSong: (id) => tx('songs', 'readwrite', st => st.delete(id)),
 };

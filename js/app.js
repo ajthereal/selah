@@ -8,6 +8,7 @@ import { APP_VERSION, TEST } from './config.js';
 import { LoopPlayer } from './player.js';
 import { Recorder } from './recorder.js';
 import { getCtx, decodeBlob } from './audio-shared.js';
+import { initSongs } from './songs.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,7 +29,7 @@ const words = new Words({
 });
 const sync = new Sync({
   onStatus: (s) => renderSyncPill(s),
-  onChange: () => loadSeeds().then(() => { renderGarden(); }),
+  onChange: () => loadSeeds().then(async () => { if (state.view === 'garden') renderGarden(); await songs.load(); if (state.view === 'songs') songs.render(); }),
 });
 listener.onError = async () => {
   // iOS can stop the mic when speech recognition starts. If that just happened, keep chords and drop words.
@@ -64,7 +65,7 @@ function setListening(){
   else if (state.starting) { dot.className = 'dot'; txt.textContent = 'Starting the microphone…'; }
   else { dot.className = 'dot'; txt.textContent = 'Not listening'; }
   $('pauseBtn').textContent = state.paused ? 'Resume listening' : 'Pause listening';
-  setWake(listener.running && state.view !== 'garden');
+  setWake(listener.running && (state.view === 'spark' || state.view === 'stand'));
   $('keep').disabled = listener.filled < OUT_RATE; // at least 1 second heard
 }
 function micErrorText(e){
@@ -95,7 +96,7 @@ function startWords(){
   $('wordsNote').classList.add('hidden');
   words.stop(); words.start(state.lang);
 }
-function showStart(err){ if (state.view === 'garden') return; $('startOverlay').classList.remove('hidden'); $('startWhy').textContent = err ? 'Fix the microphone message above, then tap to try again.' : "iPhone and iPad need one tap before the microphone can turn on. After that Selah keeps listening while it's open."; }
+function showStart(err){ if (state.view === 'garden' || state.view === 'songs') return; $('startOverlay').classList.remove('hidden'); $('startWhy').textContent = err ? 'Fix the microphone message above, then tap to try again.' : "iPhone and iPad need one tap before the microphone can turn on. After that Selah keeps listening while it's open."; }
 function hideStart(){ $('startOverlay').classList.add('hidden'); }
 
 /* ---------- spark rendering ---------- */
@@ -289,13 +290,16 @@ function renderGarden(){
   if (!state.seeds.length) {
     list.innerHTML = `<p class="eyebrow">Garden</p><div class="empty">No seeds yet.<br>Play or hum something on the Spark screen and tap <b>Keep that</b>.</div>`;
   } else {
-    list.innerHTML = '<p class="eyebrow">Garden</p>' + state.seeds.map(s => `
+    const sug = songs.suggestion(state.seeds);
+    const sugHTML = sug ? `<div class="suggest"><p>${sug.length} seeds in ${esc(keyName(sug[0].key))} share a key: ${sug.map(x => '"' + esc(x.title) + '"').join(', ')}. Verse, chorus and bridge?</p><button class="pill small" id="sugGo">Start a song with them</button></div>` : '';
+    list.innerHTML = '<p class="eyebrow">Garden</p>' + sugHTML + state.seeds.map(s => `
       <button class="seedcard ${s.id === state.sel ? 'sel' : ''}" data-id="${esc(s.id)}">
         <h3>${esc(s.title)}</h3>
         <p class="meta">${esc(seedMeta(s))}${s.dirty || s.audioDirty ? ' · not synced' : ''}</p>
         ${s.words ? `<p class="snip">${esc(s.words)}</p>` : (chordLine(s) ? `<p class="snip">${esc(chordLine(s))}</p>` : '')}
       </button>`).join('');
     list.querySelectorAll('.seedcard').forEach(b => b.onclick = () => go('#/seed/' + b.dataset.id));
+    if (sug) $('sugGo').onclick = () => songs.newSong(sug);
   }
   const wide = matchMedia('(min-width:900px)').matches;
   let sel = state.seeds.find(s => s.id === state.sel);
@@ -349,6 +353,7 @@ function renderDetail(s){
       <p class="note">Speech recognition is rough on singing, so fix anything it misheard. Saved as you type.</p>
     </div>
     <div class="row">
+      <button class="pill" id="dSong">Add to a song</button>
       <button class="pill" id="dShare">Share audio</button>
       <button class="pill danger" id="dDelete">Delete seed</button>
     </div>`;
@@ -362,6 +367,7 @@ function renderDetail(s){
   if (sit && sit.seedId === s.id) renderSit(); else if (state.autoSit === s.id) { state.autoSit = null; openSit(s, true); }
   setupScrub(s);
   $('dShare').onclick = () => shareAudio(s);
+  $('dSong').onclick = () => { closeSit(); songs.pickSong(state.seeds.find(x => x.id === s.id) || s); };
   $('dDelete').onclick = async () => {
     if (!confirm(`Delete "${s.title}"? This removes it from iPhone and iPad.`)) return;
     stopAudio();
@@ -625,21 +631,26 @@ function go(hash){ if (location.hash === hash) route(); else location.hash = has
 function route(){
   const h = location.hash || '#/';
   const m = h.match(/^#\/seed\/(.+)$/);
-  const view = h.startsWith('#/garden') || m ? 'garden' : h.startsWith('#/stand') ? 'stand' : 'spark';
+  const sm = h.match(/^#\/song\/(.+)$/);
+  const view = h.startsWith('#/garden') || m ? 'garden' : h.startsWith('#/stand') ? 'stand' : (h.startsWith('#/songs') || sm) ? 'songs' : 'spark';
+  if (state.view === 'songs' && view !== 'songs') songs.stopPlay();
   if (state.view === 'garden' && view !== 'garden') closeSit();
   state.view = view;
   $('spark').classList.toggle('hidden', view !== 'spark');
   $('stand').classList.toggle('hidden', view !== 'stand');
   $('garden').classList.toggle('hidden', view !== 'garden');
+  $('songsView').classList.toggle('hidden', view !== 'songs');
+  $('btnSongs').classList.toggle('hidden', view === 'songs');
   $('btnSpark').classList.toggle('hidden', view === 'spark');
   $('btnGarden').classList.toggle('hidden', view === 'garden');
   $('btnStand').classList.toggle('hidden', view !== 'spark');
-  setWake(view !== 'garden' && listener.running);
+  setWake((view === 'spark' || view === 'stand') && listener.running);
+  if (view === 'songs') { hideStart(); songs.show(sm ? decodeURIComponent(sm[1]) : null); }
   if (view === 'garden') {
     hideStart();
     state.sel = m ? decodeURIComponent(m[1]) : (matchMedia('(min-width:900px)').matches ? null : '');
     renderGarden();
-  } else {
+  } else if (view !== 'songs') {
     stopAudio();
     if (state.wantListen && !listener.running) { state.paused = false; startListening(false); }
     if (view === 'stand') renderStand();
@@ -655,6 +666,7 @@ function wire(){
   $('keep').onclick = () => keep('tap');
   $('standKeep').onclick = () => keep('tap');
   $('btnStand').onclick = () => go('#/stand');
+  $('btnSongs').onclick = () => go('#/songs');
   $('newIdeaBtn').onclick = () => newIdea(false);
   $('standClear').onclick = () => newIdea(false);
   $('markClear').onclick = () => clearMark();
@@ -672,8 +684,9 @@ function wire(){
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (state.view !== 'garden' && state.wantListen && !state.paused && !listener.healthy) { listener.stop(); startListening(false); }
-      if (state.view !== 'garden' && listener.running) setWake(true);
+      const live = state.view === 'spark' || state.view === 'stand';
+      if (live && state.wantListen && !state.paused && !listener.healthy) { listener.stop(); startListening(false); }
+      if (live && listener.running) setWake(true);
       sync.run();
     }
   });
@@ -681,12 +694,22 @@ function wire(){
   setInterval(() => { if (document.visibilityState === 'visible') sync.run(); }, 90000);
 }
 
+const songs = initSongs({
+  $, esc, fmt, when, toast, go, banner,
+  getSeeds: () => state.seeds,
+  audioFor: (s) => audioFor(s),
+  fetchAudio: (id) => { if (!sync.key) throw new Error("This try is on your other device. Turn on Sync to get it."); return sync.fetchAudio(id); },
+  syncRun: () => sync.run(),
+  stopListeningForPlay: () => { if (listener.running) { stopListening(); state.paused = true; setListening(); } },
+});
+
 async function init(){
   buildSpark(); wire();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (!window.indexedDB) banner('db', 'err', "This browser can't store seeds (private browsing?). Open Selah in normal Safari or from the Home Screen.");
   await loadSeeds();
+  await songs.load();
   requestAnimationFrame(loop);
   route();
   sync.run();
