@@ -192,7 +192,10 @@ function keepSeconds(){
 }
 function chordsShown(){
   const a = listener.analyzer; if (!a) return [];
-  return state.markT ? a.chords.filter(c => c.t >= state.markT - 0.5) : a.chords;
+  if (!state.markT) return a.chords;
+  const after = a.chords.filter(c => c.t >= state.markT - 0.5);
+  const before = a.chords.filter(c => c.t < state.markT - 0.5).pop();
+  return before && (!after.length || after[0].t > state.markT + 0.5) ? [before, ...after] : after;
 }
 let againSrc = null;
 async function playBack(sec){
@@ -503,7 +506,7 @@ async function update(id, patch, quiet){
   Object.assign(cur, patch, { updatedAt: Date.now(), dirty: true });
   try { await db.putSeed(cur); } catch (e) { banner('save', 'err', "Couldn't save your change: " + e.message); return; }
   const i = state.seeds.findIndex(s => s.id === id); if (i >= 0) state.seeds[i] = cur;
-  if (!quiet) renderGarden(); else { const card = document.querySelector(`.seedcard[data-id="${CSS.escape(id)}"] .snip`); if (card) card.textContent = cur.words; }
+  if (!quiet) renderGarden(); else if ('words' in patch) { const card = document.querySelector(`.seedcard[data-id="${CSS.escape(id)}"] .snip`); if (card) card.textContent = cur.words || chordLine(cur); }
   clearTimeout(update.t); update.t = setTimeout(() => sync.run(), 1500);
 }
 async function audioFor(s){

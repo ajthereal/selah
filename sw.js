@@ -1,6 +1,6 @@
 // Offline shell for Selah. Bump VERSION when files change.
-const VERSION = 'selah-v2';
-const SHELL = ['./', 'index.html', 'css/app.css?v=2', 'js/app.js?v=2', 'js/audio-shared.js', 'js/recorder.js', 'js/player.js', 'js/analysis.js', 'js/listener.js', 'js/capture-worklet.js',
+const VERSION = 'selah-v3';
+const SHELL = ['./', 'index.html', 'css/app.css?v=3', 'js/app.js?v=3', 'js/audio-shared.js', 'js/recorder.js', 'js/player.js', 'js/analysis.js', 'js/listener.js', 'js/capture-worklet.js',
   'js/words.js', 'js/wav.js', 'js/db.js', 'js/sync.js', 'js/config.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

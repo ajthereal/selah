@@ -13,14 +13,19 @@ export class LoopPlayer {
     const s = this.c.createBufferSource(); s.buffer = this.seedBuf; s.loop = loop; s.connect(this.seedGain); s.start(t, offset);
     this.srcs = [s];
     if (withLayer && this.layerBuf) {
-      const l = this.c.createBufferSource(); l.buffer = this.layerBuf; l.loop = loop;
-      if (loop) { l.loopEnd = Math.min(this.layerBuf.duration, this.seedBuf.duration); }
-      // A layer is as long as the seed or shorter; pad its loop to the seed length so both stay in step.
-      if (loop && this.layerBuf.duration < this.seedBuf.duration) {
-        const c = this.c, pad = c.createBuffer(1, Math.ceil(this.seedBuf.duration * this.layerBuf.sampleRate), this.layerBuf.sampleRate);
-        pad.getChannelData(0).set(this.layerBuf.getChannelData(0)); l.buffer = pad; l.loopEnd = pad.duration;
+      let lb = this.layerBuf;
+      // A try is as long as the seed or shorter; pad it to the seed length so both loop in step.
+      if (loop && lb.duration < this.seedBuf.duration - 0.01) {
+        if (!this.padded || this.padded.src !== lb) {
+          const pad = this.c.createBuffer(1, Math.ceil(this.seedBuf.duration * lb.sampleRate), lb.sampleRate);
+          pad.getChannelData(0).set(lb.getChannelData(0)); this.padded = { src: lb, buf: pad };
+        }
+        lb = this.padded.buf;
       }
-      l.connect(this.layerGain); if (loop || offset < l.buffer.duration) { l.start(t, Math.min(offset, l.buffer.duration - 0.01)); this.srcs.push(l); }
+      const l = this.c.createBufferSource(); l.buffer = lb; l.loop = loop;
+      if (loop) { l.loopStart = 0; l.loopEnd = Math.min(lb.duration, this.seedBuf.duration); }
+      l.connect(this.layerGain);
+      if (loop || offset < lb.duration) { l.start(t, Math.min(offset, lb.duration - 0.01)); this.srcs.push(l); }
     }
     s.onended = () => { if (this.srcs && this.srcs[0] === s) { this.playing = false; this.onEnd && this.onEnd(); } };
     this.t0 = t - offset; this.loop = loop; this.playing = true;
