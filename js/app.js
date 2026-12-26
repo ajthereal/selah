@@ -29,7 +29,8 @@ const words = new Words({
 });
 const sync = new Sync({
   onStatus: (s) => renderSyncPill(s),
-  onChange: () => loadSeeds().then(async () => { if (state.view === 'garden') renderGarden(); await songs.load(); if (state.view === 'songs') songs.render(); }),
+  // After our own upload only the "not synced" labels change; after a pull, new things arrived from the other device.
+  onChange: (kind) => loadSeeds().then(async () => { if (state.view === 'garden') renderGarden(); if (kind === 'pull') { await songs.load(); if (state.view === 'songs') songs.render(); } }),
 });
 listener.onError = async () => {
   // iOS can stop the mic when speech recognition starts. If that just happened, keep chords and drop words.
@@ -635,6 +636,7 @@ function route(){
   const view = h.startsWith('#/garden') || m ? 'garden' : h.startsWith('#/stand') ? 'stand' : (h.startsWith('#/songs') || sm) ? 'songs' : 'spark';
   if (state.view === 'songs' && view !== 'songs') songs.stopPlay();
   if (state.view === 'garden' && view !== 'garden') closeSit();
+  if (state.view !== view || view === 'songs') window.scrollTo(0, 0);
   state.view = view;
   $('spark').classList.toggle('hidden', view !== 'spark');
   $('stand').classList.toggle('hidden', view !== 'stand');

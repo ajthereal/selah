@@ -174,7 +174,7 @@ export function initSongs(h){
   function fitClass(n, target){ if (!n || target == null) return ''; return Math.abs(n - target) <= 1 ? 'ok' : 'off'; }
   function melodyNote(m){
     const n = m.phrases.length;
-    return `${n} ${n === 1 ? 'line' : 'lines'} heard · ● strong beat ○ light · range ${noteName(m.low)} to ${noteName(m.high)}${m.src ? ' · from ' + m.src : ''}`;
+    return `${n} ${n === 1 ? 'line' : 'lines'} heard · ● strong beat ○ light · range ${noteName(m.low)} to ${noteName(m.high)}${m.src ? ' · from ' + m.src : ''}${m.src === 'the seed' ? '. Instruments in a seed can confuse this; a hummed try is cleaner.' : ''}`;
   }
 
   function wireSections(song){

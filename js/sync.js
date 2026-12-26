@@ -43,7 +43,7 @@ export class Sync {
     try {
       const pushed = (await this.push()) + (await this.pushSongs());
       await this.pull();
-      if (pushed) this.onChange();
+      if (pushed) this.onChange('push');
       this.lastOk = Date.now();
       this.set('ok', 'Synced', 'Synced. iPhone and iPad share this Garden.');
     } catch (e) {
@@ -132,7 +132,7 @@ export class Sync {
       for (const b of batch) seen[b.id] = b.updated_at;
     }
     localStorage.setItem(LS_SEEN, JSON.stringify(seen));
-    if (touched) this.onChange();
+    if (touched) this.onChange('pull');
   }
 
   // Fetch a seed's audio from the server (for seeds made on the other device)
