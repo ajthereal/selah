@@ -1,0 +1,61 @@
+// Sung/spoken words via Safari's built-in speech recognition (free, no setup).
+const CUE = /\b(keep that|keep it|simpan(?: itu| dong)?)\b[.!]?/i;
+
+export class Words {
+  constructor({ onUpdate, onError, onCue }){
+    this.onUpdate = onUpdate; this.onError = onError; this.onCue = onCue;
+    this.SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    this.finals = []; this.interim = ''; this.want = false; this.rec = null; this.lang = 'id-ID';
+    this.fails = 0;
+  }
+  get supported(){ return !!this.SR; }
+  start(lang){
+    if (lang) this.lang = lang;
+    if (!this.SR) { this.onError('Words are off: this browser has no speech recognition. Chords, key and tempo still work.'); return; }
+    this.want = true; this.fails = 0; this._open();
+  }
+  _open(){
+    if (this.rec) { try { this.rec.onend = null; this.rec.abort(); } catch {} }
+    const r = new this.SR();
+    r.continuous = true; r.interimResults = true; r.lang = this.lang; r.maxAlternatives = 1;
+    r.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i], text = (res[0] && res[0].transcript || '').trim();
+        if (!text) continue;
+        if (res.isFinal) {
+          let clean = text;
+          if (CUE.test(text)) { clean = text.replace(CUE, '').trim(); this.onCue && this.onCue(); }
+          if (clean) this.finals.push({ text: clean, t: performance.now()/1000, lang: this.lang });
+          if (this.finals.length > 300) this.finals.shift();
+        } else interim += (interim ? ' ' : '') + text;
+      }
+      this.interim = interim; this.fails = 0;
+      this.onUpdate();
+    };
+    r.onerror = (e) => {
+      const err = e.error;
+      if (err === 'no-speech' || err === 'aborted') return;
+      const msg = {
+        'not-allowed': 'Words are off: speech recognition permission was blocked. Allow it in Settings, then reopen Selah.',
+        'service-not-allowed': 'Words are off: Dictation is turned off on this device (Settings > General > Keyboard > Enable Dictation).',
+        'audio-capture': 'Words are off: iOS would not share the microphone with speech recognition. Chords, key and tempo still work.',
+        'network': 'Words need an internet connection. They will come back when you are online.',
+        'language-not-supported': 'Words are off: this language is not available for speech recognition here.',
+      }[err] || `Words stopped (${err}).`;
+      if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported') this.want = false;
+      this.onError(msg);
+    };
+    r.onend = () => {
+      if (!this.want) return;
+      this.fails++;
+      if (this.fails > 6) { this.want = false; this.onError('Words stopped: speech recognition kept closing. Tap ID or EN to try again.'); return; }
+      setTimeout(() => { if (this.want) { try { this._open(); } catch (e) { this.onError('Words stopped: ' + e.message); } } }, 400);
+    };
+    this.rec = r;
+    try { r.start(); } catch (e) { this.onError('Words could not start: ' + e.message); }
+  }
+  stop(){ this.want = false; if (this.rec) { try { this.rec.onend = null; this.rec.stop(); } catch {} } this.rec = null; this.interim = ''; }
+  since(t0){ return this.finals.filter(f => f.t >= t0).map(f => f.text).join(' / '); }
+  clearInterim(){ this.interim = ''; }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Selah</title>
+<meta name="theme-color" content="#15130F">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Selah">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css?v=1">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="status"><span id="dot" class="dot"></span><span id="statusText">Starting…</span></div>
+    <div class="actions">
+      <button id="btnSpark" class="pill hidden">Spark</button>
+      <button id="btnGarden" class="pill">Garden · <span id="seedCount">0</span></button>
+      <button id="btnSync" class="pill" title="Sync">Sync off</button>
+    </div>
+  </header>
+  <div id="banners"></div>
+
+  <!-- SPARK -->
+  <main id="spark" class="view">
+    <section class="panel">
+      <div class="keyline">
+        <span id="keyName" class="key dim">Listening for the key…</span>
+        <span id="tempo" class="tempo"></span>
+        <span id="keyConf" class="conf"></span>
+      </div>
+      <div id="bars" class="bars"></div>
+      <div class="timeline"><span>2:00 ago</span><span>now</span></div>
+      <div id="chordStrip" class="chords"></div>
+      <div class="words">
+        <p id="wordsLine">Words you sing will show here.</p>
+        <div class="seg" role="group" aria-label="Words language">
+          <button id="langID" data-lang="id-ID">ID</button>
+          <button id="langEN" data-lang="en-US">EN</button>
+        </div>
+      </div>
+      <p id="wordsNote" class="note hidden"></p>
+    </section>
+    <div class="keep-area">
+      <button id="keep" class="keep" disabled>
+        <b>Keep that</b>
+        <small id="keepSub">saves the last 0:00</small>
+      </button>
+      <div class="say">
+        <p class="eyebrow">Or just say</p>
+        <p class="big">"Keep that" · "Simpan"</p>
+        <p class="small">No record button, no project, no tracks. Selah always holds the last 2 minutes. Hands stay on the keys.</p>
+        <div class="row"><button id="pauseBtn" class="ghost">Pause listening</button></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- GARDEN -->
+  <main id="garden" class="garden hidden">
+    <div id="list" class="list"></div>
+    <div id="detail" class="detail"></div>
+  </main>
+</div>
+
+<div id="startOverlay" class="overlay hidden">
+  <div class="box">
+    <h2>Tap to start listening</h2>
+    <p id="startWhy">iPhone and iPad need one tap before the microphone can turn on. After that Selah keeps listening while it's open.</p>
+    <button id="startBtn" class="cta">Start listening</button>
+    <button id="startGarden" class="ghost">Go to Garden</button>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<div id="sheetHost"></div>
+
+<script type="module" src="js/app.js?v=1"></script>
+</body>
+</html>
