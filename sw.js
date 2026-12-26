@@ -1,7 +1,7 @@
 // Offline shell for Selah. Bump VERSION when files change.
-const VERSION = 'selah-v5';
-const SHELL = ['./', 'index.html', 'css/app.css?v=5', 'js/app.js?v=5', 'js/audio-shared.js', 'js/recorder.js', 'js/player.js', 'js/songs.js', 'js/syllables.js', 'js/offline-worker.js', 'js/analysis.js', 'js/listener.js', 'js/capture-worklet.js',
-  'js/words.js', 'js/wav.js', 'js/db.js', 'js/sync.js', 'js/config.js', 'manifest.webmanifest',
+const VERSION = 'selah-v6';
+const SHELL = ['./', 'index.html', 'css/app.css?v=6', 'js/app.js?v=6', 'js/audio-shared.js', 'js/recorder.js', 'js/player.js', 'js/songs.js', 'js/syllables.js', 'js/offline-worker.js', 'js/analysis.js', 'js/listener.js', 'js/capture-worklet.js',
+  'js/words.js', 'js/wav.js', 'js/db.js', 'js/sync.js', 'js/config.js', 'js/codec.js', 'js/mp3-worker.js', 'vendor/lame.min.js', 'js/share.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

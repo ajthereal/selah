@@ -3,7 +3,7 @@
 import { db } from './db.js';
 import { countLine } from './syllables.js';
 import { keyName, chordName } from './analysis.js';
-import { decodeBlob } from './audio-shared.js';
+import { decodeAudio } from './codec.js';
 import { LoopPlayer } from './player.js';
 
 const KINDS = ['Intro', 'Verse', 'Pre-chorus', 'Chorus', 'Bridge', 'Tag', 'Outro'];
@@ -208,9 +208,10 @@ export function initSongs(h){
     if (sec.layerId) {
       let blob = await db.getAudio(sec.layerId);
       if (!blob) blob = await h.fetchAudio(sec.layerId);
-      return { buf: await decodeBlob(blob.type === 'audio/wav' ? blob : new Blob([blob], { type: 'audio/wav' })), src: (seed.layers || []).find(l => l.id === sec.layerId)?.name || 'a try' };
+      const layer = (seed.layers || []).find(l => l.id === sec.layerId);
+      return { buf: await decodeAudio(blob, layer && layer.samples), src: layer?.name || 'a try' };
     }
-    return { buf: await decodeBlob(await h.audioFor(seed)), src: 'the seed' };
+    return { buf: await decodeAudio(await h.audioFor(seed), seed.samples, seed.sampleRate), src: 'the seed' };
   }
   async function togglePlay(sec, btn){
     if (playingSec === sec.id) { stopPlay(); return; }
@@ -218,7 +219,7 @@ export function initSongs(h){
     try {
       h.stopListeningForPlay();
       const seed = seedOf(sec.seedId);
-      const seedBuf = await decodeBlob(await h.audioFor(seed));
+      const seedBuf = await decodeAudio(await h.audioFor(seed), seed.samples, seed.sampleRate);
       let layerBuf = null;
       if (sec.layerId) layerBuf = (await bufferFor(sec)).buf;
       player = player || new LoopPlayer(); player.setSeedVolume(layerBuf ? 0.6 : 1);

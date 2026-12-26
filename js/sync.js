@@ -7,8 +7,8 @@ const LS_KEY = 'selah.passphrase', LS_SEEN = 'selah.remoteSeen';
 const LOCAL_ONLY = ['dirty','audioLocal','audioRemote','audioDirty','layerDirty','layerGone'];
 
 export class Sync {
-  constructor({ onStatus, onChange }){
-    this.onStatus = onStatus; this.onChange = onChange;
+  constructor({ onStatus, onChange, hold }){
+    this.onStatus = onStatus; this.onChange = onChange; this.hold = hold || (() => false);
     this.busy = false; this.again = false; this.state = { kind: 'off', text: 'Sync off' };
     window.addEventListener('online', () => this.run());
     window.addEventListener('offline', () => this.set('offline', 'Offline', 'Offline. Seeds are safe on this device and will sync when you are back online.'));
@@ -38,6 +38,8 @@ export class Sync {
   async run(){
     if (!this.key) { this.set('off', 'Sync off', 'Sync is off. Seeds stay on this device only.'); return; }
     if (!navigator.onLine) { this.set('offline', 'Offline', 'Offline. Seeds are safe on this device and will sync when you are back online.'); return; }
+    // Audio still being shrunk to MP3: wait for it, so the small file is the one that goes up.
+    if (this.hold()) { clearTimeout(this.holdT); this.holdT = setTimeout(() => this.run(), 1200); return; }
     if (this.busy) { this.again = true; return; }
     this.busy = true; this.set('busy', 'Syncing…');
     try {

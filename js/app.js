@@ -7,7 +7,8 @@ import { Sync } from './sync.js';
 import { APP_VERSION, TEST } from './config.js';
 import { LoopPlayer } from './player.js';
 import { Recorder } from './recorder.js';
-import { getCtx, decodeBlob } from './audio-shared.js';
+import { getCtx } from './audio-shared.js';
+import { toMp3, typed, decodeAudio, extOf } from './codec.js';
 import { initSongs } from './songs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,10 +25,23 @@ const state = {
 const listener = new Listener();
 const words = new Words({
   onUpdate: () => renderWords(),
-  onError: (m) => { $('wordsNote').textContent = m; $('wordsNote').classList.remove('hidden'); },
+  onError: (m) => { $('wordsNote').textContent = m; $('wordsNote').classList.toggle('hidden', !m); },
   onCue: (kind) => handleCue(kind),
 });
+let packing = 0, packWarned = false;
+// Keep the WAV at once (nothing is lost if the app closes), then swap in the MP3 when it's ready.
+async function packAudio(id, pcm){
+  packing++;
+  try {
+    const mp3 = await toMp3(pcm, OUT_RATE);
+    if (mp3.size > 500 && await db.getAudio(id)) await db.putAudio(id, mp3);
+  } catch (e) {
+    console.warn(e);
+    if (!packWarned) { packWarned = true; toast('Saved at full size this time: ' + (e.message || 'the smaller format did not work here') + '.'); }
+  } finally { packing--; }
+}
 const sync = new Sync({
+  hold: () => packing > 0,
   onStatus: (s) => renderSyncPill(s),
   // After our own upload only the "not synced" labels change; after a pull, new things arrived from the other device.
   onChange: (kind) => loadSeeds().then(async () => { if (state.view === 'garden') renderGarden(); if (kind === 'pull') { await songs.load(); if (state.view === 'songs') songs.render(); } }),
@@ -240,7 +254,7 @@ async function keep(how){
   const seed = {
     id: (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10)),
     title: defaultTitle(text, d), createdAt: d.getTime(), updatedAt: d.getTime(),
-    duration: +(pcm.length / OUT_RATE).toFixed(1), sampleRate: OUT_RATE,
+    duration: +(pcm.length / OUT_RATE).toFixed(1), sampleRate: OUT_RATE, samples: pcm.length,
     key: a && a.key ? { ...a.key, conf: +a.keyConf.toFixed(2) } : null,
     bpm: a && a.bpm && a.bpmConf >= 0.18 ? a.bpm : null,
     chords, words: text, lang: state.lang, peaks: peaks(pcm, 100), device: deviceName(), how,
@@ -257,6 +271,7 @@ async function keep(how){
   await loadSeeds();
   toast(`Kept ${fmt(seed.duration)}${how === 'voice' ? ' (heard you)' : ''} · in your Garden`);
   if (navigator.vibrate) navigator.vibrate(30);
+  packAudio(seed.id, pcm);
   sync.run();
   return seed.id;
 }
@@ -389,7 +404,7 @@ async function openSit(s, autoLoop){
   $('dSit').textContent = 'Close';
   renderSit('Loading the seed…');
   try {
-    sit.seedBuf = await decodeBlob(await audioFor(s));
+    sit.seedBuf = await decodeAudio(await audioFor(s), s.samples, s.sampleRate || OUT_RATE);
     sit.player.setSeedVolume(sit.vol);
     sit.loading = false;
     if (sit.sel) await loadLayer(sit.sel).catch(() => { sit.sel = null; });
@@ -413,7 +428,7 @@ async function loadLayer(id){
     if (!sync.key) throw new Error("This try is on your other device. Turn on Sync to get it.");
     blob = await sync.fetchAudio(id);
   }
-  const buf = await decodeBlob(blob.type === 'audio/wav' ? blob : new Blob([blob], { type: 'audio/wav' }));
+  const buf = await decodeAudio(blob, l.samples, OUT_RATE);
   sit.bufs.set(id, buf); return buf;
 }
 function renderSit(msg){
@@ -484,12 +499,13 @@ async function stopTry(discard){
   const s = curSeed(); if (!s) return;
   const layers = (s.layers || []).slice();
   const n = layers.reduce((m, l) => Math.max(m, +(l.id.split('-l').pop()) || 0), 0) + 1;
-  const layer = { id: `${s.id}-l${n}`, name: `Try ${n}`, createdAt: Date.now(), duration: +(pcm.length / OUT_RATE).toFixed(1) };
+  const layer = { id: `${s.id}-l${n}`, name: `Try ${n}`, createdAt: Date.now(), duration: +(pcm.length / OUT_RATE).toFixed(1), samples: pcm.length };
   try { await db.putAudio(layer.id, encodeWav(pcm, OUT_RATE)); }
   catch (e) { renderSit("Couldn't save that try on this device: " + e.message); return; }
   layers.push(layer);
   const buf = c.createBuffer(1, pcm.length, OUT_RATE), ch = buf.getChannelData(0); for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
   sit.bufs.set(layer.id, buf); sit.sel = layer.id;
+  packAudio(layer.id, pcm);
   await update(s.id, { layers, selLayer: layer.id, layerDirty: [...(s.layerDirty || []), layer.id] }, true);
   renderSit(`Kept as "${layer.name}". Tap play to hear it with the seed.`);
   const sub = document.querySelector('#detail .sub'); if (sub) sub.textContent = sub.textContent.replace(/ · \d+ tr(y|ies)$/, '') + ` · ${layers.length} ${layers.length === 1 ? 'try' : 'tries'}`;
@@ -524,7 +540,7 @@ async function audioFor(s){
     $('dAudioNote') && ($('dAudioNote').textContent = 'Downloading audio from your other device…');
     blob = await sync.fetchAudio(s.id);
   }
-  return blob.type === 'audio/wav' ? blob : new Blob([blob], { type: 'audio/wav' });
+  return typed(blob);
 }
 async function togglePlay(s){
   const note = $('dAudioNote');
@@ -566,7 +582,7 @@ async function shareAudio(s){
   try {
     const blob = await audioFor(s);
     const name = (s.title || 'seed').replace(/[^\w\- ]+/g, '').trim().slice(0, 40) || 'seed';
-    const file = new File([blob], name + '.wav', { type: 'audio/wav' });
+    const file = new File([blob], name + '.' + extOf(blob.type), { type: blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: s.title }); return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
   } catch (e) { if (e.name !== 'AbortError') toast(e.message || 'Sharing did not work.'); }
