@@ -151,7 +151,7 @@ export function leadSheetHTML(song, esc){
       const bars = sectionBars(sec);
       const lines = sec.lines.filter(l => (l.a || '').trim() || (l.b || '').trim());
       return `<section><h2>${esc(names[i])}</h2>
-        ${bars.length ? `<div class="bars">${bars.map(b => `<span>${b.map(esc).join('&nbsp;&nbsp;')}</span>`).join('')}</div>` : ''}
+        ${bars.length ? `<div class="lbars">${bars.map(b => `<span>${b.map(esc).join('&nbsp;&nbsp;')}</span>`).join('')}</div>` : ''}
         ${lines.map(l => `<p class="ly">${esc((l.a || '').trim())}${(l.b || '').trim() ? `<span class="en">${esc(l.b.trim())}</span>` : ''}</p>`).join('')}
       </section>`;
     }).join('')}
