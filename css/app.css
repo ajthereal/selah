@@ -74,7 +74,7 @@ button:disabled{opacity:.45;cursor:default}
 .eyebrow{margin:0;font:600 13px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--amber)}
 .say .big{margin:0;font:400 21px var(--serif)}
 .say .small{margin:0;font:400 15px/1.5 var(--sans);color:var(--ink2)}
-@media (max-width:520px){.say{display:none}}
+@media (max-width:520px){.say{align-items:center;text-align:center;max-width:none}.say .small{display:none}.say .big{font-size:16px}.say .eyebrow{font-size:11px}}
 
 /* start overlay */
 .overlay{position:fixed;inset:0;background:rgba(14,12,9,.92);display:flex;align-items:center;justify-content:center;z-index:30;padding:24px}
@@ -137,3 +137,38 @@ button:disabled{opacity:.45;cursor:default}
 .sheet .msg{font:500 14px/1.5 var(--sans);color:var(--ink2);margin:0}
 .sheet .msg.err{color:#f5a597}
 .sheet .msg.ok{color:var(--teal-ink)}
+
+/* new idea chip */
+.chip{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:6px 6px 6px 14px;border-radius:16px;background:var(--teal);border:1px solid var(--teal-line);color:var(--teal-ink);font:500 13px var(--sans)}
+.chip button{background:none;border:0;color:inherit;min-width:28px;min-height:28px;font-size:14px}
+
+/* music stand */
+.stand{flex:1;display:flex;flex-direction:column;gap:18px;margin-top:18px;position:relative;padding-bottom:120px}
+.stand-top{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+.grow{flex:1}
+.stand-chart{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-content:start}
+.stand-chart .cell{background:var(--card);border:1px solid var(--line);border-radius:14px;min-height:88px;display:flex;align-items:center;justify-content:center;font:600 40px var(--serif)}
+@media (min-width:760px){.stand-chart .cell{min-height:120px;font-size:60px}}
+.stand-chart .cell.cur{background:var(--amber);color:var(--bg);border-color:var(--amber)}
+.stand-chart .cell.ghost{color:#4A453D;font-size:22px}
+.stand-words{margin:0;font:400 24px/1.5 var(--serif);color:var(--ink2);min-height:36px}
+@media (min-width:760px){.stand-words{font-size:30px}}
+.keep-sm{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));bottom:calc(20px + var(--safe-b));width:120px!important;height:120px!important;box-shadow:0 0 0 8px var(--amber-dim)}
+.keep-sm b{font-size:20px!important}
+.keep-sm small{font-size:12px}
+
+/* sit with it */
+.sit{background:var(--card);border:1px solid var(--amber);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.sit-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.rec{min-height:48px;padding:0 20px;border-radius:24px;border:0;background:var(--red);color:#fff;font:600 16px var(--sans)}
+.rec.on{animation:pulse 1.6s infinite}
+.slider{display:flex;align-items:center;gap:10px;font:500 13px var(--sans);color:var(--ink3)}
+.slider input{width:140px;accent-color:var(--amber)}
+.layers{display:flex;flex-direction:column;gap:8px}
+.layer{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--card2);border:1px solid transparent}
+.layer.on{border-color:var(--amber)}
+.layer input[type=radio]{accent-color:var(--amber);width:20px;height:20px;flex:none}
+.layer .lname{flex:1;min-width:0;background:transparent;border:0;color:var(--ink);font:500 15px var(--sans);outline:none}
+.layer .lmeta{font:500 12px var(--sans);color:var(--ink3)}
+.layer .x{background:none;border:0;color:var(--ink3);min-width:36px;min-height:36px;font-size:15px}
+.dhead .cta{min-height:48px}

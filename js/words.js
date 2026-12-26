@@ -1,6 +1,18 @@
 // Sung/spoken words via Safari's built-in speech recognition (free, no setup).
-// Cue only when the phrase ends what was said, so lyrics like "kusimpan" don't trigger it.
-const CUE = /(^|\s)(keep that|simpan(?: itu| dong)?)[.!]?$/i;
+// Voice cues. "Keep that" counts when it ends what was said; the others only when said on their own,
+// so lyrics like "kusimpan" or "rise again" don't trigger them.
+const KEEP = /(^|\s)(keep that|simpan(?: itu| dong)?)[.!?]?$/i;
+const ALONE = {
+  'new idea': 'new', 'ide baru': 'new', 'idea baru': 'new',
+  'loop that': 'loop', 'loop it': 'loop', 'ulangi': 'loop', 'ulang itu': 'loop', 'loop': 'loop',
+  'again': 'again', 'lagi': 'again', 'sekali lagi': 'again', 'play that again': 'again',
+};
+function cueOf(text){
+  const t = text.toLowerCase().replace(/[.,!?]/g, '').trim();
+  if (ALONE[t]) return { kind: ALONE[t], rest: '' };
+  if (KEEP.test(text)) return { kind: 'keep', rest: text.replace(KEEP, '').trim() };
+  return null;
+}
 
 export class Words {
   constructor({ onUpdate, onError, onCue }){
@@ -26,7 +38,8 @@ export class Words {
         if (!text) continue;
         if (res.isFinal) {
           let clean = text;
-          if (CUE.test(text)) { clean = text.replace(CUE, '').trim(); this.onCue && this.onCue(); }
+          const cue = cueOf(text);
+          if (cue) { clean = cue.rest; this.onCue && this.onCue(cue.kind); }
           if (clean) this.finals.push({ text: clean, t: performance.now()/1000, lang: this.lang });
           if (this.finals.length > 300) this.finals.shift();
         } else interim += (interim ? ' ' : '') + text;

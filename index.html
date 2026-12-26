@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=1">
+<link rel="stylesheet" href="css/app.css?v=2">
 </head>
 <body>
 <div id="app">
@@ -23,6 +23,7 @@
     <div class="status"><span id="dot" class="dot"></span><span id="statusText">Starting…</span></div>
     <div class="actions">
       <button id="btnSpark" class="pill hidden">Spark</button>
+      <button id="btnStand" class="pill">Music stand</button>
       <button id="btnGarden" class="pill">Garden · <span id="seedCount">0</span></button>
       <button id="btnSync" class="pill" title="Sync">Sync off</button>
     </div>
@@ -48,6 +49,7 @@
         </div>
       </div>
       <p id="wordsNote" class="note hidden"></p>
+      <div id="markChip" class="chip hidden"><span id="markText">New idea started</span><button id="markClear" aria-label="Back to the full 2 minutes">✕</button></div>
     </section>
     <div class="keep-area">
       <button id="keep" class="keep" disabled>
@@ -56,11 +58,24 @@
       </button>
       <div class="say">
         <p class="eyebrow">Or just say</p>
-        <p class="big">"Keep that" · "Simpan"</p>
-        <p class="small">No record button, no project, no tracks. Selah always holds the last 2 minutes. Hands stay on the keys.</p>
-        <div class="row"><button id="pauseBtn" class="ghost">Pause listening</button></div>
+        <p class="big">"Keep that" · "New idea" · "Loop that" · "Again"</p>
+        <p class="small">In Indonesian: "simpan", "ide baru", "ulangi", "lagi". Say it on its own, after you stop playing. No record button, no project, no tracks.</p>
+        <div class="row"><button id="newIdeaBtn" class="ghost">New idea</button><button id="pauseBtn" class="ghost">Pause listening</button></div>
       </div>
     </div>
+  </main>
+
+  <!-- MUSIC STAND -->
+  <main id="stand" class="stand hidden">
+    <div class="stand-top">
+      <span id="standKey" class="key dim">Listening…</span>
+      <span id="standTempo" class="tempo"></span>
+      <span class="grow"></span>
+      <button id="standClear" class="pill small">New idea</button>
+    </div>
+    <div id="standChart" class="stand-chart"></div>
+    <p id="standWords" class="stand-words"></p>
+    <button id="standKeep" class="keep keep-sm" disabled><b>Keep that</b><small id="standKeepSub">0:00</small></button>
   </main>
 
   <!-- GARDEN -->
@@ -81,6 +96,6 @@
 <div id="toast" class="toast"></div>
 <div id="sheetHost"></div>
 
-<script type="module" src="js/app.js?v=1"></script>
+<script type="module" src="js/app.js?v=2"></script>
 </body>
 </html>

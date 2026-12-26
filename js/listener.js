@@ -1,9 +1,10 @@
 // Mic -> rolling 2-minute buffer (22.05 kHz, 16-bit) + live analysis.
 import { Analyzer, N, HOP } from './analysis.js';
 import { TEST } from './config.js';
+import { getCtx, captureNode, Downsampler, resumeCtx, OUT_RATE } from './audio-shared.js';
+export { OUT_RATE };
 
 export const KEEP_SECONDS = 120;
-export const OUT_RATE = 22050;
 const ENV_RATE = 10; // envelope points per second (for the bars)
 
 export class Listener {
@@ -21,33 +22,18 @@ export class Listener {
     if (this.running) return 'running';
     if (this.pending) return this.resumeFromTap();
     if (!TEST && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) throw new Error('nomic');
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AC();
-    }
+    if (!this.ctx) this.ctx = getCtx();
     const ctx = this.ctx;
     this.stream = TEST ? null : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1 } });
     if (!this.analyzer || this.analyzer.sr !== ctx.sampleRate) {
       this.analyzer = new Analyzer(ctx.sampleRate);
       this.ana = new Float32Array(N); this.anaNew = 0;
-      this.ratio = ctx.sampleRate/OUT_RATE; this.pos = 0; this.last = 0;
+      this.ds = new Downsampler(ctx.sampleRate);
       this.envStep = Math.round(OUT_RATE/ENV_RATE);
     }
     this.src = TEST ? testSynth(ctx) : ctx.createMediaStreamSource(this.stream);
     this.sink = ctx.createGain(); this.sink.gain.value = 0;
-    let usedWorklet = false;
-    if (ctx.audioWorklet && window.AudioWorkletNode) {
-      try {
-        if (!this.workletLoaded) { await ctx.audioWorklet.addModule('js/capture-worklet.js'); this.workletLoaded = true; }
-        this.node = new AudioWorkletNode(ctx, 'selah-capture');
-        this.node.port.onmessage = (e) => this.feed(e.data);
-        usedWorklet = true;
-      } catch (e) { console.warn('worklet failed, using fallback', e); }
-    }
-    if (!usedWorklet) {
-      this.node = ctx.createScriptProcessor(2048, 1, 1);
-      this.node.onaudioprocess = (e) => this.feed(e.inputBuffer.getChannelData(0).slice(0));
-    }
+    this.node = await captureNode(ctx, (x) => this.feed(x));
     this.src.connect(this.node); this.node.connect(this.sink); this.sink.connect(ctx.destination);
     if (this.stream) this.stream.getAudioTracks().forEach(t => t.onended = () => { if (this.running) { this.stop(); this.onError('ended'); } });
     if (ctx.state !== 'running') await this.tryResume();
@@ -55,9 +41,7 @@ export class Listener {
     this.running = true;
     return 'running';
   }
-  async tryResume(){
-    try { await Promise.race([this.ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch {}
-  }
+  async tryResume(){ await resumeCtx(this.ctx); }
   // Call from a tap: iOS only lets audio start inside a user gesture.
   async resumeFromTap(){
     if (this.pending && (TEST || (this.stream && this.stream.active))) {
@@ -76,6 +60,7 @@ export class Listener {
     this.running = false; this.pending = false;
     try { this.src && this.src.disconnect(); this.node && this.node.disconnect(); this.sink && this.sink.disconnect(); } catch {}
     if (this.node && this.node.port) this.node.port.onmessage = null;
+    if (this.node && this.node.onaudioprocess) this.node.onaudioprocess = null;
     if (this.src && this.src._stop) this.src._stop();
     if (this.stream) this.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
     this.stream = null; this.node = null; this.src = null;
@@ -83,19 +68,13 @@ export class Listener {
 
   feed(x){
     if (!this.running) return;
-    // 1) downsample into the ring (linear interpolation)
-    const r = this.ratio; let pos = this.pos; const ring = this.ring, L = ring.length;
-    while (pos < x.length) {
-      const i = Math.floor(pos), f = pos - i;
-      const a = i === 0 ? this.last : x[i-1], b = x[i];
-      // pos is measured with x[-1] = last sample of previous chunk
-      let v = a + (b - a) * f;
-      v = v < -1 ? -1 : v > 1 ? 1 : v;
+    // 1) downsample into the ring
+    const ring = this.ring, L = ring.length;
+    this.ds.run(x, (v) => {
       ring[this.w] = v * 32767; this.w = (this.w + 1) % L; if (this.filled < L) this.filled++;
-      this.envAcc = Math.max(this.envAcc, Math.abs(v)); if (++this.envCnt >= this.envStep) { this.env[this.envW] = this.envAcc; this.envW = (this.envW+1) % this.env.length; if (this.envFilled < this.env.length) this.envFilled++; this.envAcc = 0; this.envCnt = 0; }
-      pos += r;
-    }
-    this.pos = pos - x.length; this.last = x[x.length-1];
+      const a = v < 0 ? -v : v; if (a > this.envAcc) this.envAcc = a;
+      if (++this.envCnt >= this.envStep) { this.env[this.envW] = this.envAcc; this.envW = (this.envW+1) % this.env.length; if (this.envFilled < this.env.length) this.envFilled++; this.envAcc = 0; this.envCnt = 0; }
+    });
     // 2) analysis frames every HOP samples
     let off = 0;
     while (off < x.length) {

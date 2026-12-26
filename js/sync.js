@@ -4,7 +4,7 @@ import { SYNC_URL } from './config.js';
 import { db } from './db.js';
 
 const LS_KEY = 'selah.passphrase', LS_SEEN = 'selah.remoteSeen';
-const LOCAL_ONLY = ['dirty','audioLocal','audioRemote','audioDirty'];
+const LOCAL_ONLY = ['dirty','audioLocal','audioRemote','audioDirty','layerDirty','layerGone'];
 
 export class Sync {
   constructor({ onStatus, onChange }){
@@ -57,7 +57,7 @@ export class Sync {
   }
 
   async push(){
-    const seeds = (await db.allSeeds()).filter(s => s.dirty || s.audioDirty);
+    const seeds = (await db.allSeeds()).filter(s => s.dirty || s.audioDirty || (s.layerDirty && s.layerDirty.length) || (s.layerGone && s.layerGone.length));
     if (!seeds.length) return 0;
     for (const s of seeds) {
       if (s.deleted) {
@@ -65,23 +65,32 @@ export class Sync {
         await db.delSeed(s.id); await db.delAudio(s.id);
         continue;
       }
-      if (s.audioDirty) {
-        const blob = await db.getAudio(s.id);
-        if (blob) {
-          const { url } = await this.call('uploadUrl', { id: s.id });
-          const fd = new FormData(); fd.append('cacheControl', '3600'); fd.append('', blob, s.id + '.wav');
-          let up;
-          try { up = await fetch(url, { method: 'PUT', headers: { 'x-upsert': 'true' }, body: fd }); }
-          catch { const err = new Error("Couldn't reach the sync server."); err.code = 'net'; throw err; }
-          if (!up.ok) throw new Error(`audio upload for "${s.title}" didn't go through (${up.status}).`);
-        }
-      }
+      if (s.audioDirty) await this.upload(s.id, s.title);
+      for (const lid of s.layerDirty || []) await this.upload(lid, s.title + ' (a try)');
+      for (const lid of s.layerGone || []) await this.call('deleteAudio', { id: lid });
       const clean = { ...s }; LOCAL_ONLY.forEach(k => delete clean[k]);
       await this.call('put', { seed: clean });
       const now = await db.getSeed(s.id);
-      if (now && now.updatedAt === s.updatedAt) { now.dirty = false; now.audioDirty = false; now.audioRemote = true; await db.putSeed(now); }
+      if (now) {
+        if (now.updatedAt === s.updatedAt) now.dirty = false;
+        now.audioDirty = false; now.audioRemote = true;
+        now.layerDirty = (now.layerDirty || []).filter(x => !(s.layerDirty || []).includes(x));
+        now.layerGone = (now.layerGone || []).filter(x => !(s.layerGone || []).includes(x));
+        await db.putSeed(now);
+      }
     }
     return seeds.length;
+  }
+
+  async upload(id, label){
+    const blob = await db.getAudio(id);
+    if (!blob) return;
+    const { url } = await this.call('uploadUrl', { id });
+    const fd = new FormData(); fd.append('cacheControl', '3600'); fd.append('', blob, id + '.wav');
+    let up;
+    try { up = await fetch(url, { method: 'PUT', headers: { 'x-upsert': 'true' }, body: fd }); }
+    catch { const err = new Error("Couldn't reach the sync server."); err.code = 'net'; throw err; }
+    if (!up.ok) throw new Error(`audio upload for "${label}" didn't go through (${up.status}).`);
   }
 
   async pull(){
@@ -96,7 +105,7 @@ export class Sync {
       for (const r of seeds) {
         const local = await db.getSeed(r.id);
         if (r.deleted) {
-          if (local && !(local.dirty && local.updatedAt > r.updatedAt)) { await db.delSeed(r.id); await db.delAudio(r.id); touched = true; }
+          if (local && !(local.dirty && local.updatedAt > r.updatedAt)) { await db.delSeed(r.id); await db.delAudio(r.id); for (const l of local.layers || []) await db.delAudio(l.id); touched = true; }
         } else if (!local || (!local.dirty && (r.updatedAt || 0) > (local.updatedAt || 0))) {
           await db.putSeed({ ...r, dirty: false, audioDirty: false, audioLocal: local ? local.audioLocal : false, audioRemote: wavs.has(r.id) });
           touched = true;

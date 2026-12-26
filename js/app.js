@@ -5,6 +5,9 @@ import { encodeWav, peaks } from './wav.js';
 import { db } from './db.js';
 import { Sync } from './sync.js';
 import { APP_VERSION, TEST } from './config.js';
+import { LoopPlayer } from './player.js';
+import { Recorder } from './recorder.js';
+import { getCtx, decodeBlob } from './audio-shared.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,14 +17,14 @@ const BARS = 90;
 const state = {
   seeds: [], view: 'spark', sel: null,
   lang: localStorage.getItem('selah.lang') || 'id-ID',
-  paused: false, wantListen: true, banners: new Map(), lastKeep: 0,
+  paused: false, wantListen: true, banners: new Map(), lastKeep: 0, markT: null,
 };
 
 const listener = new Listener();
 const words = new Words({
   onUpdate: () => renderWords(),
   onError: (m) => { $('wordsNote').textContent = m; $('wordsNote').classList.remove('hidden'); },
-  onCue: () => { if (Date.now() - state.lastKeep > 4000) keep('voice'); },
+  onCue: (kind) => handleCue(kind),
 });
 const sync = new Sync({
   onStatus: (s) => renderSyncPill(s),
@@ -61,6 +64,7 @@ function setListening(){
   else if (state.starting) { dot.className = 'dot'; txt.textContent = 'Starting the microphone…'; }
   else { dot.className = 'dot'; txt.textContent = 'Not listening'; }
   $('pauseBtn').textContent = state.paused ? 'Resume listening' : 'Pause listening';
+  setWake(listener.running && state.view !== 'garden');
   $('keep').disabled = listener.filled < OUT_RATE; // at least 1 second heard
 }
 function micErrorText(e){
@@ -91,7 +95,7 @@ function startWords(){
   $('wordsNote').classList.add('hidden');
   words.stop(); words.start(state.lang);
 }
-function showStart(err){ if (state.view !== 'spark') return; $('startOverlay').classList.remove('hidden'); $('startWhy').textContent = err ? 'Fix the microphone message above, then tap to try again.' : "iPhone and iPad need one tap before the microphone can turn on. After that Selah keeps listening while it's open."; }
+function showStart(err){ if (state.view === 'garden') return; $('startOverlay').classList.remove('hidden'); $('startWhy').textContent = err ? 'Fix the microphone message above, then tap to try again.' : "iPhone and iPad need one tap before the microphone can turn on. After that Selah keeps listening while it's open."; }
 function hideStart(){ $('startOverlay').classList.add('hidden'); }
 
 /* ---------- spark rendering ---------- */
@@ -114,7 +118,7 @@ function renderSpark(){
     if (a.key) { kn.textContent = keyName(a.key); kn.className = 'key'; $('keyConf').textContent = a.keyConf < 0.35 ? 'still guessing' : ''; }
     $('tempo').textContent = a.bpm && a.bpmConf >= 0.18 ? `${a.bpm} BPM` : (listener.seconds > 6 ? 'no steady beat yet' : '');
     // chord strip: last 8 changes
-    const cs = a.chords.slice(-8), spans = $('chordStrip').children;
+    const cs = chordsShown().slice(-8), spans = $('chordStrip').children;
     for (let i = 0; i < 8; i++) {
       const c = cs[cs.length - 8 + i];
       const el = spans[i];
@@ -129,13 +133,84 @@ function renderSpark(){
     if (v < 0) { el.style.height = '3px'; el.className = ''; }
     else { el.style.height = Math.max(4, Math.round(Math.sqrt(v / max) * 100)) + '%'; el.className = i >= BARS - 7 ? 'now' : 'heard'; }
   }
-  $('keepSub').textContent = 'saves the last ' + fmt(Math.min(KEEP_SECONDS, listener.seconds));
+  $('keepSub').textContent = (state.markT ? 'saves the new idea, ' : 'saves the last ') + fmt(keepSeconds());
   $('keep').disabled = listener.filled < OUT_RATE;
+  const chip = $('markChip');
+  if (state.markT) { chip.classList.remove('hidden'); $('markText').textContent = 'New idea · ' + fmt(performance.now() / 1000 - state.markT) + ' so far'; }
+  else chip.classList.add('hidden');
+}
+function renderStand(){
+  const a = listener.analyzer;
+  const kn = $('standKey');
+  if (a && a.key) { kn.textContent = keyName(a.key); kn.className = 'key'; } else { kn.textContent = listener.running ? 'Listening…' : 'Not listening'; kn.className = 'key dim'; }
+  $('standTempo').textContent = a && a.bpm && a.bpmConf >= 0.18 ? `${a.bpm} BPM` : '';
+  const cs = chordsShown().slice(-24);
+  const cells = cs.map((c, i) => {
+    const cur = i === cs.length - 1 && a && a.current && a.current.id === c.root + c.q;
+    return `<div class="cell${cur ? ' cur' : ''}">${esc(chordName(c, a && a.key))}</div>`;
+  });
+  while (cells.length < 8 || cells.length % 4) cells.push('<div class="cell ghost">·</div>');
+  const html = cells.join('');
+  if (html !== renderStand.last) { $('standChart').innerHTML = html; renderStand.last = html; }
+  const recent = words.finals.slice(-2).map(f => f.text).join(' / ');
+  $('standWords').innerHTML = esc(recent) + (words.interim ? ` <span style="color:var(--ink3)">${esc(words.interim)}</span>` : '');
+  $('standKeepSub').textContent = fmt(keepSeconds());
+  $('standKeep').disabled = listener.filled < OUT_RATE;
 }
 let lastFrame = 0;
 function loop(ts){
-  if (state.view === 'spark' && ts - lastFrame > 110) { lastFrame = ts; renderSpark(); }
+  if (ts - lastFrame > 110) {
+    lastFrame = ts;
+    if (state.view === 'spark') renderSpark();
+    else if (state.view === 'stand') renderStand();
+    else if (state.view === 'garden' && sit && sit.player && sit.player.playing) paintSit();
+  }
   requestAnimationFrame(loop);
+}
+
+/* ---------- voice cues, new idea, again ---------- */
+async function handleCue(kind){
+  if (kind === 'keep') { if (Date.now() - state.lastKeep > 4000) keep('voice'); }
+  else if (kind === 'new') newIdea(true);
+  else if (kind === 'again') playBack(20);
+  else if (kind === 'loop') {
+    if (Date.now() - state.lastKeep < 4000) return;
+    const id = await keep('voice');
+    if (id) { state.autoSit = id; go('#/seed/' + id); }
+  }
+}
+function newIdea(byVoice){
+  state.markT = performance.now() / 1000;
+  toast(byVoice ? 'New idea (heard you) · Keep that saves from here' : 'New idea · Keep that saves from here');
+  renderSpark(); if (state.view === 'stand') renderStand();
+}
+function clearMark(){ state.markT = null; $('markChip').classList.add('hidden'); }
+function keepSeconds(){
+  let secs = Math.min(KEEP_SECONDS, listener.seconds);
+  if (state.markT) secs = Math.min(secs, performance.now() / 1000 - state.markT);
+  return Math.max(0, secs);
+}
+function chordsShown(){
+  const a = listener.analyzer; if (!a) return [];
+  return state.markT ? a.chords.filter(c => c.t >= state.markT - 0.5) : a.chords;
+}
+let againSrc = null;
+async function playBack(sec){
+  if (listener.filled < OUT_RATE) return;
+  const pcm = listener.take(Math.min(sec, listener.seconds)), c = getCtx();
+  const buf = c.createBuffer(1, pcm.length, OUT_RATE), ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  if (againSrc) try { againSrc.stop(); } catch {}
+  againSrc = c.createBufferSource(); againSrc.buffer = buf; againSrc.connect(c.destination); againSrc.start();
+  toast(`Playing back the last ${Math.round(pcm.length / OUT_RATE)} seconds`);
+}
+// Keep the screen on while Selah is listening on the piano (Safari 16.4+).
+let wakeLock = null;
+async function setWake(on){
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
 }
 
 /* ---------- keep ---------- */
@@ -146,10 +221,11 @@ function defaultTitle(text, d){
   return 'Spark · ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 async function keep(how){
-  if (listener.filled < OUT_RATE) { toast('Nothing heard yet.'); return; }
+  if (listener.filled < OUT_RATE) { toast('Nothing heard yet.'); return null; }
+  if (keepSeconds() < 1) { toast('Nothing heard since "new idea" yet.'); return null; }
   state.lastKeep = Date.now();
   const btn = $('keep'); btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash');
-  const secs = Math.min(KEEP_SECONDS, listener.seconds);
+  const secs = keepSeconds();
   const pcm = listener.take(secs);
   const nowT = performance.now() / 1000, t0 = nowT - secs;
   const a = listener.analyzer;
@@ -170,13 +246,14 @@ async function keep(how){
     await db.putSeed(seed);
   } catch (e) {
     banner('save', 'err', "Couldn't save that seed on this device: " + (e.message || e) + '. Free some space and try again.');
-    return;
+    return null;
   }
   words.clearInterim();
   await loadSeeds();
   toast(`Kept ${fmt(seed.duration)}${how === 'voice' ? ' (heard you)' : ''} · in your Garden`);
   if (navigator.vibrate) navigator.vibrate(30);
   sync.run();
+  return seed.id;
 }
 
 /* ---------- seeds & garden ---------- */
@@ -228,7 +305,10 @@ let audioEl = null, audioUrl = null, playingId = null;
 function stopAudio(){ if (audioEl) { audioEl.pause(); } }
 function renderDetail(s){
   const box = $('detail');
-  stopAudio(); playingId = null;
+  // Don't wipe what he is typing, or a try being recorded, when a sync refresh arrives.
+  if (s && box.dataset.id === s.id && (box.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName) || (sit && sit.recording))) return;
+  if (!s || box.dataset.id !== s.id) { stopAudio(); playingId = null; if (sit && (!s || sit.seedId !== s.id)) closeSit(); }
+  box.dataset.id = s ? s.id : '';
   if (!s) { box.innerHTML = state.seeds.length ? '<div class="empty">Pick a seed to sit with it.</div>' : ''; return; }
   const wide = matchMedia('(min-width:900px)').matches;
   box.innerHTML = `
@@ -236,9 +316,11 @@ function renderDetail(s){
     <div class="dhead">
       <div style="flex:1;min-width:0">
         <input class="title-input" id="dTitle" value="${esc(s.title)}" aria-label="Seed title" enterkeyhint="done">
-        <p class="sub">Kept ${esc(when(s.createdAt))} · ${fmt(s.duration)} long${s.device && s.device !== 'browser' ? ' · on ' + esc(s.device) : ''}</p>
+        <p class="sub">Kept ${esc(when(s.createdAt))} · ${fmt(s.duration)} long${s.device && s.device !== 'browser' ? ' · on ' + esc(s.device) : ''}${s.layers && s.layers.length ? ' · ' + s.layers.length + (s.layers.length === 1 ? ' try' : ' tries') : ''}</p>
       </div>
+      <button class="cta" id="dSit">${sit && sit.seedId === s.id ? 'Close' : 'Sit with it'}</button>
     </div>
+    <div id="dSitBox"></div>
     <div class="panel" style="gap:10px">
       <div class="player">
         <button class="play" id="dPlay" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg></button>
@@ -272,18 +354,150 @@ function renderDetail(s){
   title.onchange = () => update(s.id, { title: title.value.trim() || s.title });
   title.onkeydown = (e) => { if (e.key === 'Enter') title.blur(); };
   let wt; $('dWords').oninput = (e) => { clearTimeout(wt); const v = e.target.value; wt = setTimeout(() => update(s.id, { words: v }, true), 700); };
-  $('dPlay').onclick = () => togglePlay(s);
+  $('dPlay').onclick = () => { if (sit) sit.player.stop(); togglePlay(s); };
+  $('dSit').onclick = () => { if (sit && sit.seedId === s.id) { closeSit(); $('dSit').textContent = 'Sit with it'; } else openSit(s); };
+  if (sit && sit.seedId === s.id) renderSit(); else if (state.autoSit === s.id) { state.autoSit = null; openSit(s, true); }
   setupScrub(s);
   $('dShare').onclick = () => shareAudio(s);
   $('dDelete').onclick = async () => {
     if (!confirm(`Delete "${s.title}"? This removes it from iPhone and iPad.`)) return;
     stopAudio();
     const cur = await db.getSeed(s.id); if (!cur) return;
+    closeSit();
     Object.assign(cur, { deleted: true, dirty: true, updatedAt: Date.now() });
     await db.putSeed(cur); await db.delAudio(s.id);
+    for (const l of cur.layers || []) await db.delAudio(l.id);
     state.sel = null; await loadSeeds(); go('#/garden'); toast('Seed deleted'); sync.run();
   };
 }
+/* ---------- Sit with it: loop a seed, record tries on top, flip between them ---------- */
+let sit = null; // { seedId, player, seedBuf, bufs: Map(layerId -> AudioBuffer), sel, recorder, recording }
+async function openSit(s, autoLoop){
+  stopAudio(); playingId = null;
+  closeSit();
+  sit = { seedId: s.id, player: new LoopPlayer(), bufs: new Map(), sel: s.selLayer || null, vol: 0.6, loading: true };
+  $('dSit').textContent = 'Close';
+  renderSit('Loading the seed…');
+  try {
+    sit.seedBuf = await decodeBlob(await audioFor(s));
+    sit.player.setSeedVolume(sit.vol);
+    sit.loading = false;
+    if (sit.sel) await loadLayer(sit.sel).catch(() => { sit.sel = null; });
+    renderSit();
+    if (autoLoop) sitPlay();
+  } catch (e) { if (sit) { sit.loading = false; renderSit(e.message || String(e)); } }
+}
+function closeSit(){
+  if (!sit) return;
+  if (sit.recording) stopTry(true);
+  sit.player.stop(); sit = null;
+  const box = $('dSitBox'); if (box) box.innerHTML = '';
+}
+function curSeed(){ return sit && state.seeds.find(x => x.id === sit.seedId); }
+async function loadLayer(id){
+  if (sit.bufs.has(id)) return sit.bufs.get(id);
+  const s = curSeed(), l = s && (s.layers || []).find(x => x.id === id);
+  if (!l) throw new Error('That try is gone.');
+  let blob = await db.getAudio(id);
+  if (!blob) {
+    if (!sync.key) throw new Error("This try is on your other device. Turn on Sync to get it.");
+    blob = await sync.fetchAudio(id);
+  }
+  const buf = await decodeBlob(blob.type === 'audio/wav' ? blob : new Blob([blob], { type: 'audio/wav' }));
+  sit.bufs.set(id, buf); return buf;
+}
+function renderSit(msg){
+  const box = $('dSitBox'), s = curSeed(); if (!box || !sit || !s) return;
+  const layers = s.layers || [];
+  box.innerHTML = `
+  <div class="sit">
+    <p class="eyebrow">Sit with it</p>
+    <div class="sit-row">
+      <button class="play" id="sPlay" aria-label="Loop" ${sit.loading ? 'disabled' : ''}>${sit.player.playing ? PAUSE_ICON : PLAY_ICON}</button>
+      <button class="rec${sit.recording ? ' on' : ''}" id="sRec" ${sit.loading ? 'disabled' : ''}>${sit.recording ? '■ Stop this try' : '● Record a try'}</button>
+      <label class="slider">Seed volume <input type="range" id="sVol" min="0" max="100" value="${Math.round(sit.vol * 100)}"></label>
+      <span class="ptime" id="sTime"></span>
+    </div>
+    <p class="note" id="sNote">${esc(msg || (sit.recording ? 'Recording your try over one pass of the seed. Tap Stop any time.' : 'Loop it quietly and hum or sing on top. Use headphones so the loop is not recorded into your try. Every try is kept, so flip between them below.'))}</p>
+    <div class="layers" id="sLayers">
+      <label class="layer ${!sit.sel ? 'on' : ''}"><input type="radio" name="lay" value="" ${!sit.sel ? 'checked' : ''}><span class="lname" style="pointer-events:none">Seed only</span><span class="lmeta">${fmt(s.duration)}</span></label>
+      ${layers.map(l => `<div class="layer ${sit.sel === l.id ? 'on' : ''}"><input type="radio" name="lay" value="${esc(l.id)}" ${sit.sel === l.id ? 'checked' : ''} aria-label="Play with ${esc(l.name)}"><input class="lname" data-id="${esc(l.id)}" value="${esc(l.name)}" aria-label="Try name"><span class="lmeta">${fmt(l.duration)} · ${esc(when(l.createdAt))}</span><button class="x" data-del="${esc(l.id)}" aria-label="Delete this try">✕</button></div>`).join('')}
+    </div>
+  </div>`;
+  $('sPlay').onclick = () => sit.player.playing ? (sit.player.stop(), renderSit()) : sitPlay();
+  $('sRec').onclick = () => sit.recording ? stopTry() : startTry();
+  $('sVol').oninput = (e) => { sit.vol = e.target.value / 100; sit.player.setSeedVolume(sit.vol); };
+  box.querySelectorAll('input[name=lay]').forEach(r => r.onchange = () => pickLayer(r.value || null));
+  box.querySelectorAll('.lname[data-id]').forEach(inp => inp.onchange = () => renameLayer(inp.dataset.id, inp.value.trim()));
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteLayer(b.dataset.del));
+}
+const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+function paintSit(){ const t = $('sTime'); if (t && sit) t.textContent = fmt(sit.player.position()) + ' / ' + fmt(sit.player.duration); }
+async function sitPlay(offset){
+  if (!sit || !sit.seedBuf) return;
+  try {
+    sit.player.set(sit.seedBuf, sit.sel ? await loadLayer(sit.sel) : null);
+    await sit.player.play(true, true, offset || 0);
+    renderSit();
+  } catch (e) { renderSit(e.message || String(e)); }
+}
+async function pickLayer(id){
+  const pos = sit.player.playing ? sit.player.position() : null;
+  sit.sel = id;
+  try { if (id) await loadLayer(id); } catch (e) { sit.sel = null; renderSit(e.message); return; }
+  const s = curSeed(); if (s) update(s.id, { selLayer: id }, true);
+  if (pos !== null) sitPlay(pos); else renderSit();
+}
+async function startTry(){
+  if (listener.running) { stopListening(); state.paused = true; setListening(); }
+  sit.player.stop();
+  try {
+    sit.recorder = new Recorder();
+    await sit.recorder.start();
+  } catch (e) { sit.recorder = null; renderSit(micErrorText(e)); return; }
+  sit.recording = true;
+  sit.player.set(sit.seedBuf, null);
+  sit.player.onEnd = () => { if (sit && sit.recording) stopTry(); };
+  await sit.player.play(false, false);
+  renderSit();
+}
+async function stopTry(discard){
+  if (!sit || !sit.recording) return;
+  sit.recording = false; sit.player.onEnd = null; sit.player.stop();
+  let pcm = sit.recorder.stop(); sit.recorder = null;
+  if (discard) return;
+  // Line the try up with the seed: skip the time sound takes to go out and come back in.
+  const c = getCtx(), lag = Math.round(((c.outputLatency || 0) + (c.baseLatency || 0) + 0.04) * OUT_RATE);
+  pcm = pcm.subarray(Math.min(lag, pcm.length));
+  if (pcm.length < OUT_RATE) { renderSit('That try was under a second, so it was not kept.'); return; }
+  const s = curSeed(); if (!s) return;
+  const layers = (s.layers || []).slice();
+  const n = layers.reduce((m, l) => Math.max(m, +(l.id.split('-l').pop()) || 0), 0) + 1;
+  const layer = { id: `${s.id}-l${n}`, name: `Try ${n}`, createdAt: Date.now(), duration: +(pcm.length / OUT_RATE).toFixed(1) };
+  try { await db.putAudio(layer.id, encodeWav(pcm, OUT_RATE)); }
+  catch (e) { renderSit("Couldn't save that try on this device: " + e.message); return; }
+  layers.push(layer);
+  const buf = c.createBuffer(1, pcm.length, OUT_RATE), ch = buf.getChannelData(0); for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  sit.bufs.set(layer.id, buf); sit.sel = layer.id;
+  await update(s.id, { layers, selLayer: layer.id, layerDirty: [...(s.layerDirty || []), layer.id] }, true);
+  renderSit(`Kept as "${layer.name}". Tap play to hear it with the seed.`);
+  const sub = document.querySelector('#detail .sub'); if (sub) sub.textContent = sub.textContent.replace(/ · \d+ tr(y|ies)$/, '') + ` · ${layers.length} ${layers.length === 1 ? 'try' : 'tries'}`;
+}
+function renameLayer(id, name){
+  const s = curSeed(); if (!s || !name) return;
+  update(s.id, { layers: (s.layers || []).map(l => l.id === id ? { ...l, name } : l) }, true);
+}
+async function deleteLayer(id){
+  const s = curSeed(); if (!s) return;
+  const l = (s.layers || []).find(x => x.id === id); if (!l) return;
+  if (!confirm(`Delete "${l.name}"? The seed itself stays.`)) return;
+  if (sit.sel === id) { sit.sel = null; if (sit.player.playing) sit.player.stop(); }
+  sit.bufs.delete(id); await db.delAudio(id);
+  await update(s.id, { layers: s.layers.filter(x => x.id !== id), selLayer: sit.sel, layerDirty: (s.layerDirty || []).filter(x => x !== id), layerGone: [...(s.layerGone || []), id] }, true);
+  renderSit('Try deleted.');
+}
+
 async function update(id, patch, quiet){
   const cur = await db.getSeed(id); if (!cur) return;
   Object.assign(cur, patch, { updatedAt: Date.now(), dirty: true });
@@ -408,12 +622,16 @@ function go(hash){ if (location.hash === hash) route(); else location.hash = has
 function route(){
   const h = location.hash || '#/';
   const m = h.match(/^#\/seed\/(.+)$/);
-  const view = h.startsWith('#/garden') || m ? 'garden' : 'spark';
+  const view = h.startsWith('#/garden') || m ? 'garden' : h.startsWith('#/stand') ? 'stand' : 'spark';
+  if (state.view === 'garden' && view !== 'garden') closeSit();
   state.view = view;
   $('spark').classList.toggle('hidden', view !== 'spark');
+  $('stand').classList.toggle('hidden', view !== 'stand');
   $('garden').classList.toggle('hidden', view !== 'garden');
   $('btnSpark').classList.toggle('hidden', view === 'spark');
   $('btnGarden').classList.toggle('hidden', view === 'garden');
+  $('btnStand').classList.toggle('hidden', view !== 'spark');
+  setWake(view !== 'garden' && listener.running);
   if (view === 'garden') {
     hideStart();
     state.sel = m ? decodeURIComponent(m[1]) : (matchMedia('(min-width:900px)').matches ? null : '');
@@ -421,6 +639,7 @@ function route(){
   } else {
     stopAudio();
     if (state.wantListen && !listener.running) { state.paused = false; startListening(false); }
+    if (view === 'stand') renderStand();
   }
   setListening();
 }
@@ -431,6 +650,11 @@ function wire(){
   $('btnSpark').onclick = () => go('#/');
   $('btnSync').onclick = openSettings;
   $('keep').onclick = () => keep('tap');
+  $('standKeep').onclick = () => keep('tap');
+  $('btnStand').onclick = () => go('#/stand');
+  $('newIdeaBtn').onclick = () => newIdea(false);
+  $('standClear').onclick = () => newIdea(false);
+  $('markClear').onclick = () => clearMark();
   $('startBtn').onclick = () => startListening(true);
   $('startGarden').onclick = () => { hideStart(); go('#/garden'); };
   $('pauseBtn').onclick = () => {
@@ -445,7 +669,8 @@ function wire(){
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (state.view === 'spark' && state.wantListen && !state.paused && !listener.healthy) { listener.stop(); startListening(false); }
+      if (state.view !== 'garden' && state.wantListen && !state.paused && !listener.healthy) { listener.stop(); startListening(false); }
+      if (state.view !== 'garden' && listener.running) setWake(true);
       sync.run();
     }
   });
