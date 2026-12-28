@@ -249,3 +249,13 @@ body.printing{overflow:hidden}
   #printView .pv-bar{display:none}
   body.printing{overflow:visible;background:#fff}
 }
+
+/* night screen: near-black, dim, so the screen can stay on while Selah listens */
+.night{position:fixed;inset:0;background:#000;z-index:38;display:flex;align-items:center;justify-content:center;padding:24px;cursor:pointer}
+.night-in{display:flex;flex-direction:column;align-items:center;gap:22px;transition:transform 2s ease;text-align:center}
+.night-status{margin:0;display:flex;align-items:center;gap:10px;font:500 15px var(--sans);color:#5d564b}
+.night-status .dot{opacity:.6}
+.night-keep{width:200px;height:200px;border-radius:50%;border:2px solid #3a2f1c;background:#120e08;color:#8a6a35;font:600 26px var(--serif);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.night-keep span{font:500 13px var(--sans);color:#5d564b}
+.night-keep:active{background:#2a1f0e}
+.night-hint{margin:0;max-width:300px;font:400 13px/1.5 var(--sans);color:#3f3a33}

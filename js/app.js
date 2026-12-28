@@ -10,6 +10,7 @@ import { Recorder } from './recorder.js';
 import { getCtx } from './audio-shared.js';
 import { toMp3, typed, decodeAudio, extOf } from './codec.js';
 import { initSongs } from './songs.js';
+import { awake } from './awake.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -47,6 +48,8 @@ const sync = new Sync({
   onChange: (kind) => loadSeeds().then(async () => { if (state.view === 'garden') renderGarden(); if (kind === 'pull') { await songs.load(); if (state.view === 'songs') songs.render(); } }),
 });
 listener.onError = async () => {
+  // The screen locked or Selah went to the background: iOS took the mic. Handled when the page comes back.
+  if (document.visibilityState === 'hidden') { state.cutAt = state.cutAt || Date.now(); setListening(); return; }
   // iOS can stop the mic when speech recognition starts. If that just happened, keep chords and drop words.
   if (words.want && performance.now() - words.startedAt < 6000) {
     state.wordsBlocked = true; words.stop();
@@ -80,7 +83,7 @@ function setListening(){
   else if (state.starting) { dot.className = 'dot'; txt.textContent = 'Starting the microphone…'; }
   else { dot.className = 'dot'; txt.textContent = 'Not listening'; }
   $('pauseBtn').textContent = state.paused ? 'Resume listening' : 'Pause listening';
-  setWake(listener.running && (state.view === 'spark' || state.view === 'stand'));
+  setWake((listener.running || state.starting) && (state.view === 'spark' || state.view === 'stand'));
   $('keep').disabled = listener.filled < OUT_RATE; // at least 1 second heard
 }
 function micErrorText(e){
@@ -89,6 +92,30 @@ function micErrorText(e){
   if (n === 'NotFoundError' || n === 'nomic') return "Selah can't find a microphone on this device.";
   if (n === 'NotReadableError') return "The microphone is busy in another app (a call, a recorder). Close it, then tap Start listening.";
   return "The microphone couldn't start: " + (e && e.message || e);
+}
+// Back from a locked screen or another app. If iOS cut the mic, save what was heard before it stopped,
+// say plainly when listening stopped, and start again.
+let backBusy = false;
+async function comeBack(){
+  if (backBusy || document.visibilityState !== 'visible') return;
+  backBusy = true;
+  try {
+    const live = state.view === 'spark' || state.view === 'stand';
+    const went = state.cutAt || state.hiddenAt;
+    if (live && state.wantListen && !state.paused && !listener.healthy) {
+      let saved = false;
+      if (listener.lastT && keepSeconds() >= 3) saved = !!(await keep('auto'));
+      const at = new Date(went || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      listener.stop();
+      await startListening(false);
+      banner('mic', 'warn', `Listening stopped at ${at}, when the screen locked or Selah went to the background. ` +
+        (saved ? 'What you played before that is saved in your Garden. ' : '') +
+        (listener.running ? "It's listening again now." : 'Tap Start listening to go on.'));
+    }
+    if (live && listener.running) setWake(true);
+    state.cutAt = null; state.hiddenAt = null;
+    sync.run();
+  } finally { backBusy = false; }
 }
 async function startListening(fromTap, noWords){
   state.wantListen = true; state.paused = false; state.starting = true; setListening();
@@ -180,6 +207,7 @@ function loop(ts){
     if (state.view === 'spark') renderSpark();
     else if (state.view === 'stand') renderStand();
     else if (state.view === 'garden' && sit && sit.player && sit.player.playing) paintSit();
+    nightTick();
   }
   requestAnimationFrame(loop);
 }
@@ -201,10 +229,12 @@ function newIdea(byVoice){
   renderSpark(); if (state.view === 'stand') renderStand();
 }
 function clearMark(){ state.markT = null; $('markChip').classList.add('hidden'); }
+// "Now" for the keep buffer: the real now while listening, or when sound last came in if the mic was cut.
+function soundNow(){ return listener.running || !listener.lastT ? performance.now() / 1000 : listener.lastT; }
 function keepSeconds(){
   let secs = Math.min(KEEP_SECONDS, listener.seconds);
   const from = Math.max(state.markT || 0, state.keptT || 0);
-  if (from) secs = Math.min(secs, performance.now() / 1000 - from);
+  if (from) secs = Math.min(secs, soundNow() - from);
   return Math.max(0, secs);
 }
 function chordsShown(){
@@ -224,13 +254,37 @@ async function playBack(sec){
   againSrc = c.createBufferSource(); againSrc.buffer = buf; againSrc.connect(c.destination); againSrc.start();
   toast(`Playing back the last ${Math.round(pcm.length / OUT_RATE)} seconds`);
 }
-// Keep the screen on while Selah is listening on the piano (Safari 16.4+).
-let wakeLock = null;
-async function setWake(on){
-  try {
-    if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
-    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
-  } catch {}
+// Keep the screen on while Selah is listening (Wake Lock plus a silent video; see awake.js).
+function setWake(on){ if (on && !awake.on) awake.start(); else if (on) awake.refresh(); else if (!on && awake.on) awake.stop(); }
+awake.onChange = (how) => {
+  clearTimeout(awake.t);
+  if (!awake.on) { banner('awake', null, null); return; }
+  // Give both ways a moment, then say so plainly if neither held.
+  awake.t = setTimeout(() => {
+    if (awake.on && awake.how === 'none') banner('awake', 'warn', "This device may still lock while you write, and a locked screen stops the mic. Tap the screen once, or set Auto-Lock to Never in Settings > Display & Brightness.");
+    else banner('awake', null, null);
+  }, 2500);
+};
+
+/* ---------- night screen: dark, dim, stays on while listening ---------- */
+let lastTouch = Date.now(), nightShift = 0;
+const NIGHT_AFTER = 60000;
+function nightOn(){ return !$('night').classList.contains('hidden'); }
+function showNight(){ if (nightOn()) return; $('night').classList.remove('hidden'); renderNight(); }
+function hideNight(){ $('night').classList.add('hidden'); lastTouch = Date.now(); }
+function renderNight(){
+  if (!nightOn()) return;
+  $('nightText').textContent = listener.running ? 'Listening' : state.paused ? 'Paused' : 'Not listening';
+  $('nightSub').textContent = 'saves the last ' + fmt(keepSeconds());
+  // Drift a little each minute so nothing sits on one spot of the screen all night.
+  const m = Math.floor(Date.now() / 60000);
+  if (m !== nightShift) { nightShift = m; $('nightIn').style.transform = `translate(${(m * 37 % 41) - 20}px, ${(m * 53 % 61) - 30}px)`; }
+}
+function nightTick(){
+  const live = (state.view === 'spark' || state.view === 'stand') && listener.running;
+  if (!live) { if (nightOn()) hideNight(); return; }
+  if (!nightOn() && Date.now() - lastTouch > NIGHT_AFTER && !$('sheetHost').innerHTML && $('startOverlay').classList.contains('hidden')) showNight();
+  renderNight();
 }
 
 /* ---------- keep ---------- */
@@ -262,10 +316,10 @@ async function keep(how){
   const btn = $('keep'); btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash');
   const secs = keepSeconds();
   const raw = listener.take(secs);
-  const nowT = performance.now() / 1000, rawT0 = nowT - raw.length / OUT_RATE;
+  const nowT = soundNow(), rawT0 = nowT - raw.length / OUT_RATE;
   // Keep only the part with sound in it, plus half a second of air on each side.
   const span = soundSpan(raw, OUT_RATE);
-  if (!span) { toast('Only silence in the last ' + fmt(secs) + ', so nothing was kept.'); return null; }
+  if (!span) { if (how !== 'auto') toast('Only silence in the last ' + fmt(secs) + ', so nothing was kept.'); return null; }
   const pcm = raw.subarray(span[0], span[1]);
   const t0 = rawT0 + span[0] / OUT_RATE, t1 = rawT0 + span[1] / OUT_RATE;
   const a = listener.analyzer;
@@ -274,7 +328,7 @@ async function keep(how){
   const d = new Date();
   const seed = {
     id: (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10)),
-    title: defaultTitle(text, d), createdAt: d.getTime(), updatedAt: d.getTime(),
+    title: how === 'auto' ? 'Saved when the mic stopped · ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : defaultTitle(text, d), createdAt: d.getTime(), updatedAt: d.getTime(),
     duration: +(pcm.length / OUT_RATE).toFixed(1), sampleRate: OUT_RATE, samples: pcm.length,
     key: a && a.key ? { ...a.key, conf: +a.keyConf.toFixed(2) } : null,
     bpm: a && a.bpm && a.bpmConf >= 0.18 ? a.bpm : null,
@@ -291,7 +345,7 @@ async function keep(how){
   words.clearInterim();
   state.keptT = nowT; // the next Keep starts from here, so the same humming isn't kept twice
   await loadSeeds();
-  toast(`Kept ${fmt(seed.duration)}${how === 'voice' ? ' (heard you)' : ''} · in your Garden`);
+  if (how !== 'auto') toast(`Kept ${fmt(seed.duration)}${how === 'voice' ? ' (heard you)' : ''} · in your Garden`);
   if (navigator.vibrate) navigator.vibrate(30);
   packAudio(seed.id, pcm);
   sync.run();
@@ -710,7 +764,7 @@ function wire(){
   $('newIdeaBtn').onclick = () => newIdea(false);
   $('standClear').onclick = () => newIdea(false);
   $('markClear').onclick = () => clearMark();
-  $('startBtn').onclick = () => startListening(true);
+  $('startBtn').onclick = () => { awake.start(); startListening(true); };
   $('startGarden').onclick = () => { hideStart(); go('#/garden'); };
   $('pauseBtn').onclick = () => {
     if (state.paused || !listener.running) startListening(true);
@@ -723,13 +777,14 @@ function wire(){
   };
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      const live = state.view === 'spark' || state.view === 'stand';
-      if (live && state.wantListen && !state.paused && !listener.healthy) { listener.stop(); startListening(false); }
-      if (live && listener.running) setWake(true);
-      sync.run();
-    }
+    if (document.visibilityState === 'hidden') { if (listener.running) state.hiddenAt = Date.now(); return; }
+    comeBack();
   });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) comeBack(); });
+  // Any touch wakes the night screen and resets its timer.
+  document.addEventListener('pointerdown', (e) => { lastTouch = Date.now(); if (nightOn() && !e.target.closest('#nightKeep')) { e.preventDefault(); hideNight(); } }, true);
+  $('nightKeep').onclick = () => { keep('button'); renderNight(); };
+  $('nightBtn').onclick = () => { if (!listener.running) { toast('Start listening first, then the night screen keeps it going.'); return; } showNight(); };
   window.addEventListener('resize', () => { if (state.view === 'garden') renderGarden(); });
   setInterval(() => { if (document.visibilityState === 'visible') sync.run(); }, 90000);
 }

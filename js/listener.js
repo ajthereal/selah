@@ -69,6 +69,7 @@ export class Listener {
   }
 
   feed(x){
+    this.lastT = performance.now()/1000; // when sound last came in (to line up a keep made after the mic was cut)
     if (!this.running) return;
     // 1) downsample into the ring
     const ring = this.ring, L = ring.length;

@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=10">
+<link rel="stylesheet" href="css/app.css?v=11">
 </head>
 <body>
 <div id="app">
@@ -61,7 +61,7 @@
         <p class="eyebrow">Or just say</p>
         <p class="big">"Keep that" · "New idea" · "Loop that" · "Again"</p>
         <p class="small">In Indonesian: "simpan", "ide baru", "ulangi", "lagi". Say it on its own, after you stop playing. No record button, no project, no tracks.</p>
-        <div class="row"><button id="newIdeaBtn" class="ghost">New idea</button><button id="pauseBtn" class="ghost">Pause listening</button></div>
+        <div class="row"><button id="newIdeaBtn" class="ghost">New idea</button><button id="pauseBtn" class="ghost">Pause listening</button><button id="nightBtn" class="ghost">Night screen</button></div>
       </div>
     </div>
   </main>
@@ -97,9 +97,16 @@
     <button id="startGarden" class="ghost">Go to Garden</button>
   </div>
 </div>
+<div id="night" class="night hidden">
+  <div class="night-in" id="nightIn">
+    <p class="night-status"><span class="dot live"></span><span id="nightText">Listening</span></p>
+    <button id="nightKeep" class="night-keep">Keep that<span id="nightSub">saves the last 0:00</span></button>
+    <p class="night-hint">The screen stays on and dark while Selah listens. Tap anywhere else to wake it.</p>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 <div id="sheetHost"></div>
 
-<script type="module" src="js/app.js?v=10"></script>
+<script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>
